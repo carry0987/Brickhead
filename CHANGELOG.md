@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.0](https://github.com/carry0987/Brickhead/compare/v1.4.4...v2.0.0) (2026-11-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **renderer:** The battle viewport now requires a WebGPU or WebGL2 capable browser via PixiJS v8 and removes the legacy Canvas 2D battle renderer.
+
+### Features
+
+* **renderer:** migrate battle engine to PixiJS v8 with 4K resolution ([#23](https://github.com/carry0987/Brickhead/issues/23)) ([db4fe5e](https://github.com/carry0987/Brickhead/commit/db4fe5ea2e275a31fa774d7bd93fb794c80f1b1e))
+
 ## [1.4.4](https://github.com/carry0987/Brickhead/compare/v1.4.3...v1.4.4) (2026-11-28)
 
 
