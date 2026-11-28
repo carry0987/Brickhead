@@ -96,6 +96,7 @@ public/
 ### Localization model
 
 Runtime game data uses stable IDs rather than display text. User-facing names, descriptions, room copy, combo labels, tips, and interface strings live in Paraglide message catalogs.
+
 - Base locale: `en`
 - Supported locales: `zh-TW`, `en`
 - Locale preference: stored in browser `localStorage`
@@ -162,6 +163,7 @@ The release workflow in [release.yml](.github/workflows/release.yml) deploys the
 ## Persistence and Privacy
 
 BRICKHEAD stores the following data only in the current browser:
+
 - Gameplay settings
 - Keyboard bindings
 - Audio volume
