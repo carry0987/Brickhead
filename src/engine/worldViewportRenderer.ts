@@ -94,7 +94,7 @@ export function renderBattleCanvasFrame(params: RenderBattleFrameParams): void {
         enqueueReviveEffects(ctx, st.players, gameMode, visible, renderQueue, now);
         enqueueWorldActors(ctx, st, visible, renderQueue, now, getWeaponName);
         enqueueWorldBottomPerimeter(ctx, room, worldW, worldH, renderQueue);
-        enqueueWorldProjectiles(ctx, st, visible, renderQueue, now);
+        enqueueWorldProjectiles(ctx, st, room, visible, renderQueue, now);
 
         renderQueue.sort((a, b) => a.sortY - b.sortY);
         for (let i = 0; i < renderQueue.length; i++) {

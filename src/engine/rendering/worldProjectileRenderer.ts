@@ -1,3 +1,4 @@
+import type { RoomSpec } from '@/types/game';
 import { clamp } from '@/utils/battleGeometry';
 import { drawBBModelAsset3D } from '@/utils/rendering/isoEquipmentRenderer';
 import { ISO_Z_SCALE } from '@/utils/rendering/isoModelRenderer';
@@ -7,29 +8,86 @@ import {
     drawRocketSmokeFrameOnCanvas,
 } from '@/utils/svgEffectRenderer';
 import type { BattleEngineState } from '../battleTypes';
-import { splitBeamByDepth } from './beamDepthSegments';
+import { collectRelevantBeamOccluderDepths, collectRoomBeamOccluders, splitBeamByDepth } from './beamDepthSegments';
 import type { WorldRenderItem, WorldVisibleBounds } from './worldRenderQueue';
+
+function drawBeamStrokeSegment(
+    ctx: CanvasRenderingContext2D,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    width: number,
+    color: string,
+    roundStart: boolean,
+    roundEnd: boolean,
+): void {
+    if (roundStart && roundEnd) {
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        return;
+    }
+
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) return;
+
+    const r = width * 0.5;
+    const ang = Math.atan2(dy, dx);
+    const nx = (-dy / len) * r;
+    const ny = (dx / len) * r;
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x1 + nx, y1 + ny);
+    ctx.lineTo(x2 + nx, y2 + ny);
+    if (roundEnd) {
+        ctx.arc(x2, y2, r, ang + Math.PI / 2, ang - Math.PI / 2, true);
+    } else {
+        ctx.lineTo(x2 - nx, y2 - ny);
+    }
+    ctx.lineTo(x1 - nx, y1 - ny);
+    if (roundStart) {
+        ctx.arc(x1, y1, r, ang - Math.PI / 2, ang + Math.PI / 2, true);
+    }
+    ctx.closePath();
+    ctx.fill();
+}
 
 export function enqueueWorldProjectiles(
     ctx: CanvasRenderingContext2D,
     st: BattleEngineState,
+    room: RoomSpec,
     visible: WorldVisibleBounds,
     renderQueue: WorldRenderItem[],
     now: number,
 ): void {
     const { left: visLeft, right: visRight, top: visTop } = visible;
-    // Split railgun beams at depth changes so a single wall cannot hide the entire beam.
-    const sceneDepths = renderQueue.map((item) => item.sortY);
+    // Split railgun beams only at nearby wall/structure depths so unobstructed vertical/diagonal
+    // shots stay seamless while still occluding properly behind adjacent walls.
+    const beamOccluders = st.beams.length > 0 ? collectRoomBeamOccluders(room, st.placedObjects) : [];
     st.beams.forEach((bm) => {
         const segments =
             bm.depthStartY !== undefined && bm.depthEndY !== undefined
-                ? splitBeamByDepth(bm.depthStartY, bm.depthEndY, sceneDepths)
+                ? splitBeamByDepth(
+                      bm.depthStartY,
+                      bm.depthEndY,
+                      collectRelevantBeamOccluderDepths(bm.x1, bm.x2, bm.depthStartY, bm.depthEndY, beamOccluders),
+                  )
                 : [{ start: 0, end: 1, sortY: bm.sortY ?? Math.max(bm.y1, bm.y2) }];
         for (const segment of segments) {
             const x1 = bm.x1 + (bm.x2 - bm.x1) * segment.start;
             const y1 = bm.y1 + (bm.y2 - bm.y1) * segment.start;
             const x2 = bm.x1 + (bm.x2 - bm.x1) * segment.end;
             const y2 = bm.y1 + (bm.y2 - bm.y1) * segment.end;
+            const roundStart = segment.start <= 1e-6;
+            const roundEnd = segment.end >= 1 - 1e-6;
             renderQueue.push({
                 sortY: segment.sortY,
                 draw: () => {
@@ -37,26 +95,20 @@ export function enqueueWorldProjectiles(
                     ctx.save();
                     ctx.globalAlpha = clamp(1 - p, 0, 1);
                     if (bm.isBulletTrail) {
-                        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
-                        ctx.lineWidth = bm.width ?? 1.8;
-                        ctx.beginPath();
-                        ctx.moveTo(x1, y1);
-                        ctx.lineTo(x2, y2);
-                        ctx.stroke();
+                        drawBeamStrokeSegment(
+                            ctx,
+                            x1,
+                            y1,
+                            x2,
+                            y2,
+                            bm.width ?? 1.8,
+                            'rgba(255, 255, 255, 0.95)',
+                            roundStart,
+                            roundEnd,
+                        );
                     } else {
-                        ctx.strokeStyle = bm.color;
-                        ctx.lineWidth = 10 * (1 - p * 0.5);
-                        ctx.beginPath();
-                        ctx.moveTo(x1, y1);
-                        ctx.lineTo(x2, y2);
-                        ctx.stroke();
-
-                        ctx.strokeStyle = '#ffffff';
-                        ctx.lineWidth = 3;
-                        ctx.beginPath();
-                        ctx.moveTo(x1, y1);
-                        ctx.lineTo(x2, y2);
-                        ctx.stroke();
+                        drawBeamStrokeSegment(ctx, x1, y1, x2, y2, 10 * (1 - p * 0.5), bm.color, roundStart, roundEnd);
+                        drawBeamStrokeSegment(ctx, x1, y1, x2, y2, 3, '#ffffff', roundStart, roundEnd);
                     }
                     ctx.restore();
                 },
