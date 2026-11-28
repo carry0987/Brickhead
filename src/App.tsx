@@ -7,6 +7,7 @@ import {
     Flame,
     Keyboard,
     MapPin,
+    Monitor,
     Play,
     RotateCcw,
     Settings,
@@ -30,6 +31,13 @@ import { useGameToast } from './components/ui/GameToastProvider';
 import { LanguageMenu } from './components/ui/LanguageMenu';
 import { ALL_BBMODEL_IDS, loadStandaloneBBModelAssets } from './data/bbmodelCatalog';
 import { CHARACTERS, loadAllRooms, loadMapsIndex, ROOMS, subscribeRooms } from './data/gameCatalog';
+import {
+    cycleResolutionPreset,
+    loadSavedResolutionPreset,
+    RESOLUTION_PRESETS,
+    type ResolutionPreset,
+    saveResolutionPreset,
+} from './engine/rendering/renderResolution';
 import { AI_STRENGTH_SPECS } from './engine/tuning/aiTuning';
 import { getCharacterDisplay, getRoomDisplay } from './i18n/catalogI18n';
 import { getAIStrengthDisplay } from './i18n/lobbyI18n';
@@ -148,6 +156,22 @@ export default function App() {
     const [p1CharId, setP1CharId] = useState<CharacterId>('bambo');
     const [p2CharId, setP2CharId] = useState<CharacterId>('bert');
     const [roomId, setRoomId] = useState<RoomId>('room_01');
+    const [resolutionPreset, setResolutionPreset] = useState<ResolutionPreset>(() => loadSavedResolutionPreset());
+
+    const handleSetResolutionPreset = useCallback((next: ResolutionPreset) => {
+        soundFX.playClick();
+        setResolutionPreset(next);
+        saveResolutionPreset(next);
+    }, []);
+
+    const handleCycleResolutionPreset = useCallback(() => {
+        soundFX.playClick();
+        setResolutionPreset((prev) => {
+            const next = cycleResolutionPreset(prev);
+            saveResolutionPreset(next);
+            return next;
+        });
+    }, []);
 
     const [options, setOptions] = useState<GameOptionsConfig>(() => {
         try {
@@ -643,6 +667,23 @@ export default function App() {
                         {gameState === 'TITLE_MENU' && (
                             <>
                                 <GameButton
+                                    type="button"
+                                    onClick={handleCycleResolutionPreset}
+                                    title={m.toolbar_resolution_title()}
+                                    className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none font-mono-tabular ${
+                                        resolutionPreset === '4k' || resolutionPreset === '2k'
+                                            ? 'text-emerald-300 bg-emerald-950/50 border-emerald-600/70 hover:bg-emerald-900/60'
+                                            : 'text-sky-300 bg-stone-900 border-stone-700 hover:bg-stone-800'
+                                    }`}>
+                                    <Monitor className="w-3.5 h-3.5" />
+                                    <span>
+                                        {resolutionPreset === 'auto'
+                                            ? m.toolbar_resolution_auto()
+                                            : m.toolbar_resolution_preset({ preset: resolutionPreset.toUpperCase() })}
+                                    </span>
+                                </GameButton>
+
+                                <GameButton
                                     onClick={() => {
                                         soundFX.playClick();
                                         setIsMapViewerOpen(true);
@@ -678,6 +719,7 @@ export default function App() {
                         p1CharId={p1CharId}
                         p2CharId={p2CharId}
                         roomId={roomId}
+                        resolutionPreset={resolutionPreset}
                         minimapEnabled={options.minimapEnabled}
                         isMapViewerOpen={isMapViewerOpen}
                         isComboModalOpen={isComboModalOpen}
@@ -1192,7 +1234,7 @@ export default function App() {
                 SUBVIEW 2: OPTIONS (Matches original Boxhead Options screenshot!)
                 =============================================================== */}
                         {lobbySubView === 'OPTIONS' && (
-                            <div className="relative z-10 max-w-220 w-full mx-auto bg-white/95 rounded-2xl border-2 border-stone-300 shadow-xl p-5 space-y-3 my-1">
+                            <div className="relative z-10 max-w-220 w-full mx-auto bg-white/95 rounded-2xl border-2 border-stone-300 shadow-xl p-5 space-y-3 my-1 max-h-full overflow-y-auto">
                                 {/* 1. Difficulty (Hidden in 2P Deathmatch mode) */}
                                 {gameMode !== 'DEATHMATCH_2P' && (
                                     <div className="space-y-1.5">
@@ -1518,6 +1560,38 @@ export default function App() {
                                         </div>
                                     </div>
                                     <p className="text-xs italic text-stone-600 pl-1">{m.minimap_hint()}</p>
+                                </div>
+
+                                {/* 8. Render Resolution (Home, Lobby & Battle; locked once in-game) */}
+                                <div className="space-y-1.5">
+                                    <div className="flex flex-wrap items-center gap-3">
+                                        <span className="w-40 text-base sm:text-lg font-extrabold text-stone-900">
+                                            {m.options_resolution()}:
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-2.5">
+                                            {RESOLUTION_PRESETS.map((preset) => {
+                                                const active = resolutionPreset === preset;
+                                                const label =
+                                                    preset === 'auto'
+                                                        ? m.options_resolution_auto()
+                                                        : preset.toUpperCase();
+                                                return (
+                                                    <GameButton
+                                                        key={preset}
+                                                        type="button"
+                                                        onClick={() => handleSetResolutionPreset(preset)}
+                                                        className={`px-5 py-1.5 rounded-full text-xs sm:text-sm font-black tracking-wide border-2 transition-all select-none font-mono-tabular ${
+                                                            active
+                                                                ? 'bg-[#f4a2a2] border-red-400 text-stone-950 shadow-inner'
+                                                                : 'bg-white border-stone-200 text-stone-800 hover:border-stone-400'
+                                                        }`}>
+                                                        {label}
+                                                    </GameButton>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                    <p className="text-xs italic text-stone-600 pl-1">{m.options_resolution_hint()}</p>
                                 </div>
                             </div>
                         )}

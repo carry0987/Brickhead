@@ -5,6 +5,22 @@ export const ISO_Z_SCALE = 0.88; // Vertical Z extrusion factor for 2.5D camera 
 const Y_PERSP = 0.86;
 
 const shadeCache = new Map<string, string>();
+const hexRgbCache = new Map<string, readonly [number, number, number]>();
+
+export function parseHexRgbNormalized(hex: string): readonly [number, number, number] {
+    const cached = hexRgbCache.get(hex);
+    if (cached) return cached;
+
+    const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+    const num = Number.parseInt(clean, 16);
+    const rgb: readonly [number, number, number] = [
+        ((num >> 16) & 255) / 255,
+        ((num >> 8) & 255) / 255,
+        (num & 255) / 255,
+    ];
+    hexRgbCache.set(hex, rgb);
+    return rgb;
+}
 
 export function shadeHex(hex: string, factor: number): string {
     const key = `${hex}_${factor.toFixed(2)}`;
@@ -153,30 +169,50 @@ const CUBE_FACES: Array<{ indices: [number, number, number, number]; baseShade: 
     { indices: [0, 3, 7, 4], baseShade: 0.78 }, // Left (-X)
 ];
 
+export interface SkeletalBBModelRenderOptions {
+    attachedWeaponModel?: CompiledBBModel;
+    isFlashing?: boolean;
+    colorOverrides?: Partial<Record<string, string>>;
+    scaleMultiplier?: number;
+    alpha?: number;
+}
+
+export type BBModelQuadVisitor = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    x3: number,
+    y3: number,
+    r: number,
+    g: number,
+    b: number,
+    a: number,
+) => void;
+
 /**
- * Core 3D Skeletal .bbmodel Renderer
- * Traverses the bone hierarchy, applies 3D joint rotations around each bone's `origin`,
- * attaches optional child .bbmodel (such as the active weapon in `weapon_mount_bone`),
- * depth-sorts posed cubes, and renders visible 3D faces with Boxhead ink outlines.
+ * Projects a skeletal `.bbmodel` (and optional mounted weapon) through its bone hierarchy,
+ * depth-sorts cubes & visible faces back-to-front, computes studio directional shading,
+ * and emits each visible 2.5D quad to `emitQuad`.
+ * Shared single source of truth for both Canvas 2D previews and the PixiJS GPU Mesh batcher.
  */
-export function renderSkeletalBBModel(
-    ctx: CanvasRenderingContext2D,
+export function emitSkeletalBBModelQuads(
     model: CompiledBBModel,
     screenX: number,
     screenY: number,
     angle: number,
     pose: SkeletalPoseMap,
-    options?: {
-        attachedWeaponModel?: CompiledBBModel;
-        isFlashing?: boolean;
-        colorOverrides?: Partial<Record<string, string>>;
-        scaleMultiplier?: number;
-    },
-) {
+    emitQuad: BBModelQuadVisitor,
+    options?: SkeletalBBModelRenderOptions,
+): void {
     const cosA = Math.cos(angle);
     const sinA = Math.sin(angle);
     const scale = model.scale * (options?.scaleMultiplier ?? 1);
     const isFlashing = options?.isFlashing ?? false;
+    const alpha = options?.alpha ?? 1;
+    if (alpha <= 0.001) return;
 
     const attachedWeapon = options?.attachedWeaponModel;
     const allCubes = attachedWeapon
@@ -185,6 +221,8 @@ export function renderSkeletalBBModel(
               ...attachedWeapon.cubes.map((c) => ({ cube: c, isWeaponCube: true })),
           ]
         : model.cubes.map((c) => ({ cube: c, isWeaponCube: false }));
+
+    if (allCubes.length === 0) return;
 
     const DEG2RAD = Math.PI / 180;
 
@@ -341,7 +379,6 @@ export function renderSkeletalBBModel(
         const hexColor = isFlashing ? '#ffffff' : options?.colorOverrides?.[cube.name] || cube.hexColor;
 
         return {
-            cube,
             worldVerts,
             cx,
             cy,
@@ -354,11 +391,6 @@ export function renderSkeletalBBModel(
     // Sort back-to-front
     posedCubes.sort((a, b) => a.sortDepth - b.sortDepth);
 
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#09090b';
-    ctx.lineWidth = 2.1;
-
     // Camera view vector in (wx, wy, wz) space pointing toward the viewer
     const camY = ISO_Z_SCALE;
     const camZ = Y_PERSP;
@@ -366,6 +398,7 @@ export function renderSkeletalBBModel(
     for (let cIdx = 0; cIdx < posedCubes.length; cIdx++) {
         const item = posedCubes[cIdx];
         const v = item.worldVerts;
+        const [baseR, baseG, baseB] = parseHexRgbNormalized(item.hexColor);
 
         // Collect visible faces for this cube and sort them by face depth
         const visibleFaces: Array<{
@@ -432,15 +465,51 @@ export function renderSkeletalBBModel(
         for (let f = 0; f < visibleFaces.length; f++) {
             const vf = visibleFaces[f];
             const [i0, i1, i2, i3] = vf.indices;
-            ctx.fillStyle = shadeHex(item.hexColor, vf.shade);
+            const r = Math.min(1, baseR * vf.shade);
+            const g = Math.min(1, baseG * vf.shade);
+            const b = Math.min(1, baseB * vf.shade);
+            emitQuad(v[i0].sx, v[i0].sy, v[i1].sx, v[i1].sy, v[i2].sx, v[i2].sy, v[i3].sx, v[i3].sy, r, g, b, alpha);
+        }
+    }
+}
+
+/**
+ * Core 3D Skeletal .bbmodel Renderer (Canvas 2D backend)
+ * Traverses the bone hierarchy, applies 3D joint rotations around each bone's `origin`,
+ * attaches optional child .bbmodel (such as the active weapon in `weapon_mount_bone`),
+ * depth-sorts posed cubes, and renders visible 3D faces with Boxhead ink outlines.
+ */
+export function renderSkeletalBBModel(
+    ctx: CanvasRenderingContext2D,
+    model: CompiledBBModel,
+    screenX: number,
+    screenY: number,
+    angle: number,
+    pose: SkeletalPoseMap,
+    options?: SkeletalBBModelRenderOptions,
+) {
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 2.1;
+
+    emitSkeletalBBModelQuads(
+        model,
+        screenX,
+        screenY,
+        angle,
+        pose,
+        (x0, y0, x1, y1, x2, y2, x3, y3, r, g, b) => {
+            ctx.fillStyle = `rgb(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)})`;
             ctx.beginPath();
-            ctx.moveTo(v[i0].sx, v[i0].sy);
-            ctx.lineTo(v[i1].sx, v[i1].sy);
-            ctx.lineTo(v[i2].sx, v[i2].sy);
-            ctx.lineTo(v[i3].sx, v[i3].sy);
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.lineTo(x3, y3);
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
-        }
-    }
+        },
+        options,
+    );
 }

@@ -1,7 +1,7 @@
 import { WEAPON_MAP } from '@/data/weaponCatalog';
 import type { BlastDamageMode, PlacedObject, RoomSpec } from '@/types/game';
 import { dist } from '@/utils/battleGeometry';
-import { spawn3DParticles, stampBloodOnFloorCanvas, stampScorchOnFloorCanvas } from '@/utils/floorDecalRenderer';
+import { spawn3DParticles, stampBloodOnFloor, stampScorchOnFloor } from '@/utils/floorDecalRenderer';
 import { soundFX } from '@/utils/sound';
 import { EXPLOSION_TUNING } from '../tuning/explosionTuning';
 import type { CombatContext } from './combatContext';
@@ -62,7 +62,7 @@ export function triggerExplosion(
     explicitSortY?: number,
     explicitOccludeBelowY?: number,
 ): void {
-    const { st, floorCanvas, room, roomId, gameMode, explosionPlayerDamage } = ctx;
+    const { st, room, roomId, gameMode, explosionPlayerDamage } = ctx;
     const isMidAir = z > 8;
     soundFX.playExplosion(radius / 100);
     st.screenShake = Math.min(
@@ -70,7 +70,7 @@ export function triggerExplosion(
         st.screenShake + EXPLOSION_TUNING.screenShake.increase,
     );
     // Unify floor scorch mark size to match map barrel base blastRadius (60) even when Big Bang / Bigger Bang perks increase shockwave radius
-    stampScorchOnFloorCanvas(floorCanvas, x, y, WEAPON_MAP.barrel.blastRadius, isMidAir);
+    stampScorchOnFloor(x, y, WEAPON_MAP.barrel.blastRadius, isMidAir);
 
     const depth = resolveExplosionDepthSort(room, st.placedObjects, x, y, explicitSortY, explicitOccludeBelowY);
 
@@ -130,7 +130,7 @@ export function triggerExplosion(
             en.hurtUntil = now + 220;
             const ang = d > 0.001 ? Math.atan2(en.y - y, en.x - x) : en.angle + Math.PI;
             applyKnockbackToEnemy(en, ang, knockbackForceNT);
-            stampBloodOnFloorCanvas(floorCanvas, en.x, en.y, ang, 1.3);
+            stampBloodOnFloor(en.x, en.y, ang, 1.3);
             spawn3DParticles(st, en.x, en.y, 14, ang, 'GIB', 5);
         }
     });
@@ -160,7 +160,7 @@ export function triggerExplosion(
                 p.hurtUntil = now + 240;
                 const ang = d > 0.001 ? Math.atan2(p.y - y, p.x - x) : p.angle + Math.PI;
                 applyKnockbackToPlayer(p, ang, knockbackForceNT);
-                stampBloodOnFloorCanvas(floorCanvas, p.x, p.y, ang, 0.9);
+                stampBloodOnFloor(p.x, p.y, ang, 0.9);
                 if (p.hp <= 0) {
                     p.isDowned = true;
                     p.downedAt = now;

@@ -3,7 +3,6 @@ import type { BattleEngineState, RoomBounds } from '../battleTypes';
 
 export interface CombatContext {
     st: BattleEngineState;
-    floorCanvas: HTMLCanvasElement | null;
     room: RoomSpec;
     roomBounds: RoomBounds;
     roomId: RoomId;

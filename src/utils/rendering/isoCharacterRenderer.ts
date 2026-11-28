@@ -91,13 +91,32 @@ export function drawRotatedBox3D(
     return { topPts, botPts };
 }
 
-/**
- * Renders a Human Character (`bambo`, `bind`, `bert`, `sakamoto`) using its
- * skeletal-rigged `.bbmodel`, attaches the active weapon `.bbmodel` to `weapon_mount_bone`,
- * and renders a distinct per-weapon muzzle flash / throw / placement animation!
- */
-export function drawBoxheadHuman3D(
-    ctx: CanvasRenderingContext2D,
+export interface SkeletalShadowSpec {
+    x: number;
+    y: number;
+    rx: number;
+    ry: number;
+    rotation: number;
+    alpha: number;
+}
+
+export interface HumanSkeletalRenderPlan {
+    model: CompiledBBModel;
+    pose: SkeletalPoseMap;
+    attachedWeaponModel?: CompiledBBModel;
+    shadow: SkeletalShadowSpec;
+    isFacingNorth: boolean;
+}
+
+export interface EnemySkeletalRenderPlan {
+    model: CompiledBBModel;
+    pose: SkeletalPoseMap;
+    shadow: SkeletalShadowSpec;
+    alpha: number;
+    isFlashing: boolean;
+}
+
+export function buildHumanSkeletalRenderPlan(
     x: number,
     y: number,
     angle: number,
@@ -106,27 +125,15 @@ export function drawBoxheadHuman3D(
     isDowned: boolean,
     hasMuzzleFlash: boolean,
     weaponId: string,
-    _skinColor: string,
-    _hairColor: string,
-    _shirtColor: string,
-    _pantsColor: string,
-    _bandanaColor?: string,
-    _glasses?: boolean,
     characterId: CharacterId = 'bambo',
     downedProgress: number = 1,
     hurtProgress: number = 0,
     muzzleFlashProgress: number = 0,
     weaponReloadProgress: number = 1,
-) {
-    if (!isDowned && tryDrawCustomSprite(ctx, characterId, x, y, angle, walkCycle, isMoving, 56, false)) {
-        return;
-    }
-
+): HumanSkeletalRenderPlan {
     const model = BBMODEL_CATALOG[characterId] || BBMODEL_CATALOG.bambo;
 
     if (isDowned) {
-        // Straight-backward fall death animation:
-        // Negative pitchX around the feet origin [0,0,0] rotates +Y into -Z (straight behind the character's facing direction)
         const p = Math.max(0, Math.min(1, downedProgress));
         const fallCurve = 0.25 * p + 0.75 * p * p;
         const backTiltPitch = -fallCurve * 1.52;
@@ -137,75 +144,67 @@ export function drawBoxheadHuman3D(
         const backSin = -Math.sin(angle);
         const shadowShift = fallCurve * 14;
 
-        ctx.fillStyle = 'rgba(45, 32, 18, 0.36)';
-        ctx.beginPath();
-        ctx.ellipse(
-            x - 4 + backCos * shadowShift,
-            y + 4 + backSin * shadowShift * Y_PERSP,
-            14 + fallCurve * 6,
-            8.5 + fallCurve * 2.5,
-            angle,
-            0,
-            Math.PI * 2,
-        );
-        ctx.fill();
-
-        renderSkeletalBBModel(ctx, model, x, y, angle, {
-            root: {
-                pitchX: backTiltPitch,
-                yawY: 0,
-                rollZ: 0,
-                tx: 0,
-                ty: liftY,
-                tz: 0,
+        return {
+            model,
+            shadow: {
+                x: x - 4 + backCos * shadowShift,
+                y: y + 4 + backSin * shadowShift * Y_PERSP,
+                rx: 14 + fallCurve * 6,
+                ry: 8.5 + fallCurve * 2.5,
+                rotation: angle,
+                alpha: 0.36,
             },
-            body_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-            head_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-            left_leg_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-            left_knee_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-            right_leg_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-            right_knee_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-            left_arm_bone: {
-                pitchX: -0.28 * armOut,
-                yawY: -0.22 * armOut,
-                rollZ: -0.15 * armOut,
-                tx: 0,
-                ty: 0,
-                tz: 2.2 * armOut,
+            isFacingNorth: false,
+            pose: {
+                root: {
+                    pitchX: backTiltPitch,
+                    yawY: 0,
+                    rollZ: 0,
+                    tx: 0,
+                    ty: liftY,
+                    tz: 0,
+                },
+                body_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+                head_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+                left_leg_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+                left_knee_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+                right_leg_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+                right_knee_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+                left_arm_bone: {
+                    pitchX: -0.28 * armOut,
+                    yawY: -0.22 * armOut,
+                    rollZ: -0.15 * armOut,
+                    tx: 0,
+                    ty: 0,
+                    tz: 2.2 * armOut,
+                },
+                left_forearm_bone: {
+                    pitchX: -0.18 * armOut,
+                    yawY: 0,
+                    rollZ: 0,
+                    tx: 0,
+                    ty: 0,
+                    tz: 1.2 * armOut,
+                },
+                right_arm_bone: {
+                    pitchX: -0.28 * armOut,
+                    yawY: 0.22 * armOut,
+                    rollZ: 0.15 * armOut,
+                    tx: 0,
+                    ty: 0,
+                    tz: 2.2 * armOut,
+                },
+                right_forearm_bone: {
+                    pitchX: -0.18 * armOut,
+                    yawY: 0,
+                    rollZ: 0,
+                    tx: 0,
+                    ty: 0,
+                    tz: 1.2 * armOut,
+                },
             },
-            left_forearm_bone: {
-                pitchX: -0.18 * armOut,
-                yawY: 0,
-                rollZ: 0,
-                tx: 0,
-                ty: 0,
-                tz: 1.2 * armOut,
-            },
-            right_arm_bone: {
-                pitchX: -0.28 * armOut,
-                yawY: 0.22 * armOut,
-                rollZ: 0.15 * armOut,
-                tx: 0,
-                ty: 0,
-                tz: 2.2 * armOut,
-            },
-            right_forearm_bone: {
-                pitchX: -0.18 * armOut,
-                yawY: 0,
-                rollZ: 0,
-                tx: 0,
-                ty: 0,
-                tz: 1.2 * armOut,
-            },
-        });
-        return;
+        };
     }
-
-    // Ground Shadow
-    ctx.fillStyle = 'rgba(45, 32, 18, 0.36)';
-    ctx.beginPath();
-    ctx.ellipse(x - 4, y + 4, 14, 8.5, 0, 0, Math.PI * 2);
-    ctx.fill();
 
     const isUnarmed = !weaponId || weaponId === 'none';
     const wKey = weaponId as WeaponId;
@@ -213,16 +212,12 @@ export function drawBoxheadHuman3D(
     const isThrown = wKey === 'grenade';
     const isFirearm = !isUnarmed && !isPlaceable && !isThrown;
 
-    // Compute natural skeletal joint rotations from walkCycle & weapon-specific action (NO vertical bobbing!)
     const s = isMoving ? Math.sin(walkCycle) : 0;
     const hipAngle = s * 0.62;
     const leftKneeBend = isMoving ? -Math.max(0, -s) * 0.52 : 0;
     const rightKneeBend = isMoving ? -Math.max(0, s) * 0.52 : 0;
-
-    // Hit reaction with both arms extending slightly.
     const hurtAmt = Math.max(0, Math.min(1, hurtProgress));
 
-    // Base character locomotion & hit-reaction skeletal pose
     const pose: SkeletalPoseMap = {
         body_bone: {
             pitchX: (isMoving ? 0.04 : 0) - 0.1 * hurtAmt,
@@ -240,38 +235,10 @@ export function drawBoxheadHuman3D(
             ty: 0,
             tz: 0,
         },
-        left_leg_bone: {
-            pitchX: hipAngle,
-            yawY: 0,
-            rollZ: 0,
-            tx: 0,
-            ty: 0,
-            tz: 0,
-        },
-        left_knee_bone: {
-            pitchX: leftKneeBend,
-            yawY: 0,
-            rollZ: 0,
-            tx: 0,
-            ty: 0,
-            tz: 0,
-        },
-        right_leg_bone: {
-            pitchX: -hipAngle,
-            yawY: 0,
-            rollZ: 0,
-            tx: 0,
-            ty: 0,
-            tz: 0,
-        },
-        right_knee_bone: {
-            pitchX: rightKneeBend,
-            yawY: 0,
-            rollZ: 0,
-            tx: 0,
-            ty: 0,
-            tz: 0,
-        },
+        left_leg_bone: { pitchX: hipAngle, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+        left_knee_bone: { pitchX: leftKneeBend, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+        right_leg_bone: { pitchX: -hipAngle, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+        right_knee_bone: { pitchX: rightKneeBend, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
         left_arm_bone: {
             pitchX: -s * 0.24 - 0.34 * hurtAmt,
             yawY: -0.26 * hurtAmt,
@@ -311,10 +278,8 @@ export function drawBoxheadHuman3D(
         weapon_coil_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
     };
 
-    // Sample weapon/equipment animations directly from its .bbmodel `animations` array (none when unarmed)!
     const activeWeaponAsset = isUnarmed ? undefined : BBMODEL_CATALOG[wKey] || BBMODEL_CATALOG.pistol;
 
-    // Horizontal-only shoulder recoil kickback when firing the shoulder-mounted Rocket Launcher (no upward pitch tilt)
     if (wKey === 'rocket' && hasMuzzleFlash) {
         const kickBack = Math.sin(Math.max(0, Math.min(1, muzzleFlashProgress)) * Math.PI);
         const rightArm = pose.right_arm_bone;
@@ -329,7 +294,6 @@ export function drawBoxheadHuman3D(
             if (!delta) continue;
             const boneName = bKey as BBBoneName;
 
-            // For firearms, weapon_mount_bone in the weapon .bbmodel drives the character's right arm recoil/chambering tilt
             if (isFirearm && boneName === 'weapon_mount_bone') {
                 const ra = pose.right_arm_bone;
                 const rfa = pose.right_forearm_bone;
@@ -357,14 +321,7 @@ export function drawBoxheadHuman3D(
             const cur =
                 mode === 'RELOAD' && isMechanicalSubBone
                     ? { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 }
-                    : pose[boneName] || {
-                          pitchX: 0,
-                          yawY: 0,
-                          rollZ: 0,
-                          tx: 0,
-                          ty: 0,
-                          tz: 0,
-                      };
+                    : pose[boneName] || { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 };
             pose[boneName] = {
                 pitchX: cur.pitchX + delta.pitchX,
                 yawY: cur.yawY + delta.yawY,
@@ -374,7 +331,6 @@ export function drawBoxheadHuman3D(
                 tz: (cur.tz || 0) + delta.tz,
             };
 
-            // Sync the character's left supporting hand with the weapon's moving mechanical sub-bone during reload (excluding rocket warhead)
             if (
                 isFirearm &&
                 mode === 'RELOAD' &&
@@ -398,16 +354,12 @@ export function drawBoxheadHuman3D(
         if (activeWeaponAsset.animations['animation.boxhead.grip']) {
             blendClipIntoPose(sampleBBAnimationClip(activeWeaponAsset.animations['animation.boxhead.grip'], 0), 'GRIP');
         }
-
-        // Firing recoil / grenade throw / tactical placement animation (0..1 muzzleFlashProgress)
         if (hasMuzzleFlash && activeWeaponAsset.animations['animation.boxhead.fire']) {
             blendClipIntoPose(
                 sampleBBAnimationClip(activeWeaponAsset.animations['animation.boxhead.fire'], muzzleFlashProgress),
                 'FIRE',
             );
         }
-
-        // Mechanical sub-bone & left-hand chambering/reload animation (0..1 weaponReloadProgress)
         if (weaponReloadProgress < 1 && activeWeaponAsset.animations['animation.boxhead.reload']) {
             blendClipIntoPose(
                 sampleBBAnimationClip(activeWeaponAsset.animations['animation.boxhead.reload'], weaponReloadProgress),
@@ -416,32 +368,94 @@ export function drawBoxheadHuman3D(
         }
     }
 
-    // Mount the equipped firearm .bbmodel onto the character's right hand bone (none when unarmed or placing tactical items/grenades)
-    const attachedWeaponModel: CompiledBBModel | undefined = isFirearm ? activeWeaponAsset : undefined;
+    return {
+        model,
+        pose,
+        attachedWeaponModel: isFirearm ? activeWeaponAsset : undefined,
+        shadow: {
+            x: x - 4,
+            y: y + 4,
+            rx: 14,
+            ry: 8.5,
+            rotation: 0,
+            alpha: 0.36,
+        },
+        isFacingNorth: Math.sin(angle) < -0.35,
+    };
+}
 
-    const isFacingNorth = Math.sin(angle) < -0.35;
+/**
+ * Renders a Human Character (`bambo`, `bind`, `bert`, `sakamoto`) using its
+ * skeletal-rigged `.bbmodel`, attaches the active weapon `.bbmodel` to `weapon_mount_bone`,
+ * and renders a distinct per-weapon muzzle flash / throw / placement animation!
+ */
+export function drawBoxheadHuman3D(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    angle: number,
+    walkCycle: number,
+    isMoving: boolean,
+    isDowned: boolean,
+    hasMuzzleFlash: boolean,
+    weaponId: string,
+    _skinColor: string,
+    _hairColor: string,
+    _shirtColor: string,
+    _pantsColor: string,
+    _bandanaColor?: string,
+    _glasses?: boolean,
+    characterId: CharacterId = 'bambo',
+    downedProgress: number = 1,
+    hurtProgress: number = 0,
+    muzzleFlashProgress: number = 0,
+    weaponReloadProgress: number = 1,
+) {
+    if (!isDowned && tryDrawCustomSprite(ctx, characterId, x, y, angle, walkCycle, isMoving, 56, false)) {
+        return;
+    }
 
-    if (hasMuzzleFlash && isFacingNorth) {
+    const plan = buildHumanSkeletalRenderPlan(
+        x,
+        y,
+        angle,
+        walkCycle,
+        isMoving,
+        isDowned,
+        hasMuzzleFlash,
+        weaponId,
+        characterId,
+        downedProgress,
+        hurtProgress,
+        muzzleFlashProgress,
+        weaponReloadProgress,
+    );
+
+    ctx.fillStyle = `rgba(45, 32, 18, ${plan.shadow.alpha})`;
+    ctx.beginPath();
+    ctx.ellipse(plan.shadow.x, plan.shadow.y, plan.shadow.rx, plan.shadow.ry, plan.shadow.rotation, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (isDowned) {
+        renderSkeletalBBModel(ctx, plan.model, x, y, angle, plan.pose);
+        return;
+    }
+
+    const wKey = weaponId as WeaponId;
+    if (hasMuzzleFlash && plan.isFacingNorth) {
         drawAnimatedWeaponMuzzleSVG(ctx, x, y, angle, wKey, muzzleFlashProgress);
     }
 
-    renderSkeletalBBModel(ctx, model, x, y, angle, pose, {
-        attachedWeaponModel,
+    renderSkeletalBBModel(ctx, plan.model, x, y, angle, plan.pose, {
+        attachedWeaponModel: plan.attachedWeaponModel,
     });
 
-    // Unified Animated SVG Muzzle / Throw / Placement Effect!
-    if (hasMuzzleFlash && !isFacingNorth) {
+    if (hasMuzzleFlash && !plan.isFacingNorth) {
         drawAnimatedWeaponMuzzleSVG(ctx, x, y, angle, wKey, muzzleFlashProgress);
     }
 }
 
-/**
- * Renders a Zombie (`zombie`, `fast_zombie`) or Giant Red Devil Boss (`devil`)
- * using its skeletal-rigged `.bbmodel` with hip, knee, shoulder, and elbow articulation,
- * arm-extension hit reaction, and straight-backward death fall animation!
- */
-export function drawBoxheadEnemy3D(
-    ctx: CanvasRenderingContext2D,
+export function buildEnemySkeletalRenderPlan(
     x: number,
     y: number,
     angle: number,
@@ -453,21 +467,12 @@ export function drawBoxheadEnemy3D(
     alpha: number = 1,
     attackProgress: number = 0,
     isCelebrating: boolean = false,
-) {
+): EnemySkeletalRenderPlan {
     const isDevil = kind === 'devil';
-    if (
-        downedProgress <= 0 &&
-        tryDrawCustomSprite(ctx, kind, x, y, angle, walkCycle, true, isDevil ? 78 : 54, isFlashing)
-    ) {
-        return;
-    }
-
     const model = BBMODEL_CATALOG[kind];
     const shadowScale = isDevil ? 1.42 : 1.0;
 
     if (downedProgress > 0) {
-        // Straight-backward fall death animation:
-        // Negative pitchX around root [0,0,0] rotates +Y into -Z (straight backward)
         const p = Math.max(0, Math.min(1, downedProgress));
         const fallCurve = 0.25 * p + 0.75 * p * p;
         const backTiltPitch = -fallCurve * 1.52;
@@ -478,39 +483,20 @@ export function drawBoxheadEnemy3D(
         const backSin = -Math.sin(angle);
         const shadowShift = fallCurve * (isDevil ? 19 : 14);
 
-        ctx.save();
-        if (alpha < 1) {
-            ctx.globalAlpha = Math.max(0, alpha);
-        }
-
-        ctx.fillStyle = 'rgba(45, 32, 18, 0.36)';
-        ctx.beginPath();
-        ctx.ellipse(
-            x - 4 * shadowScale + backCos * shadowShift,
-            y + 4 * shadowScale + backSin * shadowShift * Y_PERSP,
-            (13.5 + fallCurve * 6) * shadowScale,
-            (8.2 + fallCurve * 2.5) * shadowScale,
-            angle,
-            0,
-            Math.PI * 2,
-        );
-        ctx.fill();
-
-        renderSkeletalBBModel(
-            ctx,
+        return {
             model,
-            x,
-            y,
-            angle,
-            {
-                root: {
-                    pitchX: backTiltPitch,
-                    yawY: 0,
-                    rollZ: 0,
-                    tx: 0,
-                    ty: liftY,
-                    tz: 0,
-                },
+            alpha: Math.max(0, alpha),
+            isFlashing,
+            shadow: {
+                x: x - 4 * shadowScale + backCos * shadowShift,
+                y: y + 4 * shadowScale + backSin * shadowShift * Y_PERSP,
+                rx: (13.5 + fallCurve * 6) * shadowScale,
+                ry: (8.2 + fallCurve * 2.5) * shadowScale,
+                rotation: angle,
+                alpha: 0.36 * Math.max(0, alpha),
+            },
+            pose: {
+                root: { pitchX: backTiltPitch, yawY: 0, rollZ: 0, tx: 0, ty: liftY, tz: 0 },
                 body_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
                 head_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
                 left_leg_bone: { pitchX: 0, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
@@ -525,14 +511,7 @@ export function drawBoxheadEnemy3D(
                     ty: 0,
                     tz: 2.4 * armOut,
                 },
-                left_forearm_bone: {
-                    pitchX: -0.22 * armOut,
-                    yawY: 0,
-                    rollZ: 0,
-                    tx: 0,
-                    ty: 0,
-                    tz: 1.4 * armOut,
-                },
+                left_forearm_bone: { pitchX: -0.22 * armOut, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 1.4 * armOut },
                 right_arm_bone: {
                     pitchX: (isDevil ? -0.55 : -0.32) * armOut,
                     yawY: 0.22 * armOut,
@@ -541,33 +520,23 @@ export function drawBoxheadEnemy3D(
                     ty: 0,
                     tz: 2.4 * armOut,
                 },
-                right_forearm_bone: {
-                    pitchX: -0.22 * armOut,
-                    yawY: 0,
-                    rollZ: 0,
-                    tx: 0,
-                    ty: 0,
-                    tz: 1.4 * armOut,
-                },
+                right_forearm_bone: { pitchX: -0.22 * armOut, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 1.4 * armOut },
             },
-            { isFlashing },
-        );
-
-        ctx.restore();
-        return;
+        };
     }
 
-    ctx.fillStyle = 'rgba(45, 32, 18, 0.36)';
-    ctx.beginPath();
-    ctx.ellipse(x - 4 * shadowScale, y + 4 * shadowScale, 13.5 * shadowScale, 8.2 * shadowScale, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const shadow: SkeletalShadowSpec = {
+        x: x - 4 * shadowScale,
+        y: y + 4 * shadowScale,
+        rx: 13.5 * shadowScale,
+        ry: 8.2 * shadowScale,
+        rotation: 0,
+        alpha: 0.36,
+    };
 
     const s = Math.sin(walkCycle);
     const c = Math.cos(walkCycle);
 
-    // Victory and game-over celebration with both arms raised:
-    // When all players are downed and waiting for the Game Over screen, zombies & devils
-    // raise both arms high overhead and wave them back and forth energetically!
     if (isCelebrating) {
         const waveFastS = Math.sin(walkCycle * 2.2);
         const waveFastC = Math.cos(walkCycle * 2.2);
@@ -592,25 +561,10 @@ export function drawBoxheadEnemy3D(
                       ty: 0,
                       tz: 0,
                   },
-                  left_leg_bone: {
-                      pitchX: waveFastS * 0.28,
-                      yawY: 0,
-                      rollZ: -0.08,
-                      tx: 0,
-                      ty: 0,
-                      tz: 0,
-                  },
+                  left_leg_bone: { pitchX: waveFastS * 0.28, yawY: 0, rollZ: -0.08, tx: 0, ty: 0, tz: 0 },
                   left_knee_bone: { pitchX: -Math.max(0, -waveFastS) * 0.35, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-                  right_leg_bone: {
-                      pitchX: -waveFastS * 0.28,
-                      yawY: 0,
-                      rollZ: 0.08,
-                      tx: 0,
-                      ty: 0,
-                      tz: 0,
-                  },
+                  right_leg_bone: { pitchX: -waveFastS * 0.28, yawY: 0, rollZ: 0.08, tx: 0, ty: 0, tz: 0 },
                   right_knee_bone: { pitchX: -Math.max(0, waveFastS) * 0.35, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-                  // Devil's arms hang down (-Y) in rest pose; pitchX ≈ -2.85 rad raises them straight overhead (+Y)
                   left_arm_bone: {
                       pitchX: -2.82 + waveFastS * 0.42,
                       yawY: waveFastC * 0.35,
@@ -662,25 +616,10 @@ export function drawBoxheadEnemy3D(
                       ty: 0,
                       tz: 0,
                   },
-                  left_leg_bone: {
-                      pitchX: waveFastS * 0.32,
-                      yawY: 0,
-                      rollZ: -0.06,
-                      tx: 0,
-                      ty: 0,
-                      tz: 0,
-                  },
+                  left_leg_bone: { pitchX: waveFastS * 0.32, yawY: 0, rollZ: -0.06, tx: 0, ty: 0, tz: 0 },
                   left_knee_bone: { pitchX: -Math.max(0, -waveFastS) * 0.38, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-                  right_leg_bone: {
-                      pitchX: -waveFastS * 0.32,
-                      yawY: 0,
-                      rollZ: 0.06,
-                      tx: 0,
-                      ty: 0,
-                      tz: 0,
-                  },
+                  right_leg_bone: { pitchX: -waveFastS * 0.32, yawY: 0, rollZ: 0.06, tx: 0, ty: 0, tz: 0 },
                   right_knee_bone: { pitchX: -Math.max(0, waveFastS) * 0.38, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
-                  // Zombie's arms extend forward (+Z) in rest pose; pitchX ≈ -1.42 rad raises both arms straight overhead (+Y)
                   left_arm_bone: {
                       pitchX: -1.42 + waveFastS * 0.46,
                       yawY: -0.25 + waveFastC * 0.38,
@@ -715,22 +654,15 @@ export function drawBoxheadEnemy3D(
                   },
               };
 
-        renderSkeletalBBModel(ctx, model, x, y, angle, celebratePose, {
-            isFlashing,
-        });
-        return;
+        return { model, pose: celebratePose, shadow, alpha: 1, isFlashing };
     }
 
     const hipSwing = s * (isDevil ? 0.52 : 0.58);
     const leftKnee = -Math.max(0, -s) * 0.48;
     const rightKnee = -Math.max(0, s) * 0.48;
-
-    // Hit reaction with both arms extending slightly.
     const hurtAmt = Math.max(0, Math.min(1, hurtProgress));
     const atkP = Math.max(0, Math.min(1, attackProgress));
 
-    // 1. Devil fireball throw with both hands thrust forward to half height:
-    // Devil's arms hang vertically (-Y); negative pitchX (-1.42 rad ≈ 81°) swings both arms from bottom up-and-forward to horizontal half-height!
     let devilFlipAmt = 0;
     if (isDevil && atkP > 0) {
         if (atkP < 0.35) {
@@ -742,9 +674,6 @@ export function drawBoxheadEnemy3D(
         }
     }
 
-    // 2. Zombie melee attack with both hands swinging downward:
-    // Zombie's arms extend horizontally (+Z); negative pitchX (-0.95 rad) raises both hands high overhead (+Y),
-    // then positive pitchX (+0.85 rad) chops both hands forcefully from top to bottom (-Y)!
     let zombieSwingPitch = 0;
     let zombieForearmPitch = 0;
     let zombieTorsoPitch = 0;
@@ -756,7 +685,7 @@ export function drawBoxheadEnemy3D(
             zombieTorsoPitch = -0.1 * u;
         } else if (atkP < 0.78) {
             const u = (atkP - 0.28) / 0.5;
-            zombieSwingPitch = -0.95 + 1.8 * u; // Sweeps from -0.95 (top) down to +0.85 (bottom)
+            zombieSwingPitch = -0.95 + 1.8 * u;
             zombieForearmPitch = -0.4 + 0.9 * u;
             zombieTorsoPitch = -0.1 + 0.28 * u;
         } else {
@@ -785,38 +714,10 @@ export function drawBoxheadEnemy3D(
                   ty: 0,
                   tz: 0,
               },
-              left_leg_bone: {
-                  pitchX: hipSwing,
-                  yawY: 0,
-                  rollZ: 0,
-                  tx: 0,
-                  ty: 0,
-                  tz: 0,
-              },
-              left_knee_bone: {
-                  pitchX: leftKnee,
-                  yawY: 0,
-                  rollZ: 0,
-                  tx: 0,
-                  ty: 0,
-                  tz: 0,
-              },
-              right_leg_bone: {
-                  pitchX: -hipSwing,
-                  yawY: 0,
-                  rollZ: 0,
-                  tx: 0,
-                  ty: 0,
-                  tz: 0,
-              },
-              right_knee_bone: {
-                  pitchX: rightKnee,
-                  yawY: 0,
-                  rollZ: 0,
-                  tx: 0,
-                  ty: 0,
-                  tz: 0,
-              },
+              left_leg_bone: { pitchX: hipSwing, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+              left_knee_bone: { pitchX: leftKnee, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+              right_leg_bone: { pitchX: -hipSwing, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+              right_knee_bone: { pitchX: rightKnee, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
               left_arm_bone: {
                   pitchX: -s * 0.38 * (1 - devilFlipAmt) - 0.62 * hurtAmt - 1.42 * devilFlipAmt,
                   yawY: -0.22 * hurtAmt,
@@ -867,38 +768,10 @@ export function drawBoxheadEnemy3D(
                   ty: 0,
                   tz: 0,
               },
-              left_leg_bone: {
-                  pitchX: hipSwing,
-                  yawY: 0,
-                  rollZ: 0,
-                  tx: 0,
-                  ty: 0,
-                  tz: 0,
-              },
-              left_knee_bone: {
-                  pitchX: leftKnee,
-                  yawY: 0,
-                  rollZ: 0,
-                  tx: 0,
-                  ty: 0,
-                  tz: 0,
-              },
-              right_leg_bone: {
-                  pitchX: -hipSwing,
-                  yawY: 0,
-                  rollZ: 0,
-                  tx: 0,
-                  ty: 0,
-                  tz: 0,
-              },
-              right_knee_bone: {
-                  pitchX: rightKnee,
-                  yawY: 0,
-                  rollZ: 0,
-                  tx: 0,
-                  ty: 0,
-                  tz: 0,
-              },
+              left_leg_bone: { pitchX: hipSwing, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+              left_knee_bone: { pitchX: leftKnee, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+              right_leg_bone: { pitchX: -hipSwing, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
+              right_knee_bone: { pitchX: rightKnee, yawY: 0, rollZ: 0, tx: 0, ty: 0, tz: 0 },
               left_arm_bone: {
                   pitchX: s * 0.16 * (atkP > 0 ? 0.25 : 1) - 0.36 * hurtAmt + zombieSwingPitch,
                   yawY: -0.28 * hurtAmt,
@@ -933,7 +806,66 @@ export function drawBoxheadEnemy3D(
               },
           };
 
-    renderSkeletalBBModel(ctx, model, x, y, angle, pose, {
+    return { model, pose, shadow, alpha: 1, isFlashing };
+}
+
+/**
+ * Renders a Zombie (`zombie`, `fast_zombie`) or Giant Red Devil Boss (`devil`)
+ * using its skeletal-rigged `.bbmodel` with hip, knee, shoulder, and elbow articulation,
+ * arm-extension hit reaction, and straight-backward death fall animation!
+ */
+export function drawBoxheadEnemy3D(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    angle: number,
+    walkCycle: number,
+    kind: 'zombie' | 'fast_zombie' | 'devil',
+    isFlashing: boolean,
+    downedProgress: number = 0,
+    hurtProgress: number = 0,
+    alpha: number = 1,
+    attackProgress: number = 0,
+    isCelebrating: boolean = false,
+) {
+    const isDevil = kind === 'devil';
+    if (
+        downedProgress <= 0 &&
+        tryDrawCustomSprite(ctx, kind, x, y, angle, walkCycle, true, isDevil ? 78 : 54, isFlashing)
+    ) {
+        return;
+    }
+
+    const plan = buildEnemySkeletalRenderPlan(
+        x,
+        y,
+        angle,
+        walkCycle,
+        kind,
         isFlashing,
+        downedProgress,
+        hurtProgress,
+        alpha,
+        attackProgress,
+        isCelebrating,
+    );
+
+    const needsAlphaSave = plan.alpha < 1;
+    if (needsAlphaSave) {
+        ctx.save();
+        ctx.globalAlpha = plan.alpha;
+    }
+
+    ctx.fillStyle = 'rgba(45, 32, 18, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(plan.shadow.x, plan.shadow.y, plan.shadow.rx, plan.shadow.ry, plan.shadow.rotation, 0, Math.PI * 2);
+    ctx.fill();
+
+    renderSkeletalBBModel(ctx, plan.model, x, y, angle, plan.pose, {
+        isFlashing: plan.isFlashing,
     });
+
+    if (needsAlphaSave) {
+        ctx.restore();
+    }
 }

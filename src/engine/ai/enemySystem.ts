@@ -1,6 +1,6 @@
 import type { PlacedObject, PlayerEntity, RoomId, RoomSpec } from '@/types/game';
 import { circleRectCollide, clamp, dist, segmentIntersectsRect } from '@/utils/battleGeometry';
-import { spawn3DParticles, stampBloodOnFloorCanvas } from '@/utils/floorDecalRenderer';
+import { spawn3DParticles, stampBloodOnFloor } from '@/utils/floorDecalRenderer';
 import { soundFX } from '@/utils/sound';
 import type { BattleEngineState, RoomBounds } from '../battleTypes';
 import { applyKnockbackToPlayer, incrementPlayerCombo } from '../combat/weaponProgression';
@@ -22,7 +22,6 @@ const queryIndicesScratch: number[] = [];
 
 export function updateEnemiesAIAndCombat(
     st: BattleEngineState,
-    floorCanvas: HTMLCanvasElement | null,
     room: RoomSpec,
     roomBounds: RoomBounds,
     roomId: RoomId,
@@ -55,7 +54,7 @@ export function updateEnemiesAIAndCombat(
             incrementPlayerCombo(st, roomId, killer, now);
             st.score += en.scoreValue * Math.max(1, st.combo);
         }
-        stampBloodOnFloorCanvas(floorCanvas, en.x, en.y, en.angle + Math.PI, enemySpec.death.bloodScale);
+        stampBloodOnFloor(en.x, en.y, en.angle + Math.PI, enemySpec.death.bloodScale);
         spawn3DParticles(st, en.x, en.y, 16, en.angle + Math.PI, 'GIB', enemySpec.death.gibCount);
 
         // Dead devils (100%, ignores 200px radius limit) or lucky zombie kills (22%, subject to 200px radius limit)
@@ -422,7 +421,7 @@ export function updateEnemiesAIAndCombat(
                         tp.hurtUntil = now + 240;
                         applyKnockbackToPlayer(tp, en.angle, enemySpec.meleeKnockback);
                         st.screenShake = 6;
-                        stampBloodOnFloorCanvas(floorCanvas, tp.x, tp.y, en.angle, 0.9);
+                        stampBloodOnFloor(tp.x, tp.y, en.angle, 0.9);
                         spawn3DParticles(st, tp.x, tp.y, 14, en.angle, 'BLOOD', 4);
                         if (tp.hp <= 0) {
                             tp.isDowned = true;
