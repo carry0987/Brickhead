@@ -269,6 +269,7 @@ export function drawFakeWallOctagon3D(
     renderFakeWallOctagon3DDirect(ctx, cx, cy, scaleMultiplier);
 }
 
+const DEFAULT_EQUIPMENT_ANGLE = -0.14;
 const EQUIPMENT_BAKE_SIZE = 96;
 const EQUIPMENT_BAKE_CENTER_X = 48;
 const EQUIPMENT_BAKE_CENTER_Y = 56;
@@ -305,6 +306,98 @@ function getOrBakeEquipmentCanvas(
     return canvas;
 }
 
+function drawBakedEquipmentSprite(
+    ctx: CanvasRenderingContext2D,
+    baked: HTMLCanvasElement,
+    cx: number,
+    cy: number,
+    scaleMultiplier: number,
+): void {
+    ctx.drawImage(
+        baked,
+        cx - EQUIPMENT_BAKE_CENTER_X * scaleMultiplier,
+        cy - EQUIPMENT_BAKE_CENTER_Y * scaleMultiplier,
+        EQUIPMENT_BAKE_SIZE * scaleMultiplier,
+        EQUIPMENT_BAKE_SIZE * scaleMultiplier,
+    );
+}
+
+function drawEquipmentGroundShadow(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scaleMultiplier: number,
+    renderAngle: number,
+    rx: number,
+    ry: number,
+    alpha: number,
+): void {
+    ctx.fillStyle = `rgba(20, 20, 20, ${alpha})`;
+    ctx.beginPath();
+    ctx.ellipse(
+        cx - 2.5 * scaleMultiplier,
+        cy + 3.5 * scaleMultiplier,
+        rx * scaleMultiplier,
+        ry * scaleMultiplier,
+        renderAngle,
+        0,
+        Math.PI * 2,
+    );
+    ctx.fill();
+}
+
+function drawClaymoreMineBody(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    renderAngle: number,
+    scaleMultiplier: number,
+    ledColor: string,
+): void {
+    renderSkeletalBBModel(
+        ctx,
+        BBMODEL_CATALOG.mine,
+        cx,
+        cy,
+        renderAngle,
+        {},
+        {
+            scaleMultiplier: scaleMultiplier * 1.12,
+            colorOverrides: {
+                Mine_Blinking_Red_LED: ledColor,
+            },
+        },
+    );
+}
+
+function drawDynamiteChargePackBody(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    renderAngle: number,
+    scaleMultiplier: number,
+    ledColor: string,
+): void {
+    renderSkeletalBBModel(
+        ctx,
+        BBMODEL_CATALOG.charge_pack,
+        cx,
+        cy,
+        renderAngle,
+        {},
+        {
+            scaleMultiplier: scaleMultiplier * 1.12,
+            colorOverrides: {
+                Dynamite_Green_Blinking_LED: ledColor,
+                Dynamite_Tube_Row_1: '#dc2626',
+                Dynamite_Tube_Row_2: '#ef4444',
+                Dynamite_Tube_Row_3: '#dc2626',
+                Dynamite_Tube_Row_4: '#ef4444',
+            },
+        },
+    );
+}
+
 /**
  * Renders the Claymore mine in true 3D .bbmodel perspective.
  * matching the reference screenshot:
@@ -315,7 +408,7 @@ export function drawClaymoreMine3D(
     ctx: CanvasRenderingContext2D,
     cx: number,
     cy: number,
-    angle: number = -0.14,
+    angle: number = DEFAULT_EQUIPMENT_ANGLE,
     scaleMultiplier: number = 1.0,
     isTriggered: boolean = false,
     nowMs: number = typeof performance !== 'undefined' ? performance.now() : Date.now(),
@@ -323,11 +416,28 @@ export function drawClaymoreMine3D(
     const blinkInterval = isTriggered ? 55 : 360;
     const isBrightRed = Math.floor(nowMs / blinkInterval) % 2 === 0;
     const ledColor = isBrightRed ? '#ef4444' : '#7f1d1d';
+    const showPulseRing = isTriggered && isBrightRed;
 
-    const renderAngle = angle === 0 ? -0.14 : angle;
+    const renderAngle = angle === 0 ? DEFAULT_EQUIPMENT_ANGLE : angle;
+    const model = BBMODEL_CATALOG.mine;
+    // Only cache the fixed battlefield orientation so rotating previews (e.g. Model Studio) do not leak canvases.
+    const canBake = renderAngle === DEFAULT_EQUIPMENT_ANGLE && model.isLoaded && model.cubes.length > 0;
 
-    // Triggered high-speed warning pulse ring on the floor when stepped on by a monster
-    if (isTriggered && isBrightRed) {
+    if (!showPulseRing && canBake) {
+        const baked = getOrBakeEquipmentCanvas(`mine_full_${ledColor}`, model.cubes, (bctx, bx, by) => {
+            drawEquipmentGroundShadow(bctx, bx, by, 1, renderAngle, 14.5, 9.5, 0.34);
+            drawClaymoreMineBody(bctx, bx, by, renderAngle, 1, ledColor);
+        });
+        if (baked) {
+            drawBakedEquipmentSprite(ctx, baked, cx, cy, scaleMultiplier);
+            return;
+        }
+    }
+
+    drawEquipmentGroundShadow(ctx, cx, cy, scaleMultiplier, renderAngle, 14.5, 9.5, 0.34);
+
+    // Triggered high-speed warning pulse ring on the floor above shadow and beneath the mine body
+    if (showPulseRing) {
         ctx.save();
         ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
         ctx.lineWidth = 2.4;
@@ -337,64 +447,17 @@ export function drawClaymoreMine3D(
         ctx.restore();
     }
 
-    const model = BBMODEL_CATALOG.mine;
-    if (model.isLoaded && model.cubes.length > 0) {
-        const cacheKey = `mine_${renderAngle.toFixed(4)}_${ledColor}`;
-        const baked = getOrBakeEquipmentCanvas(cacheKey, model.cubes, (bctx, bx, by) => {
-            bctx.fillStyle = 'rgba(20, 20, 20, 0.34)';
-            bctx.beginPath();
-            bctx.ellipse(bx - 2.5, by + 3.5, 14.5, 9.5, renderAngle, 0, Math.PI * 2);
-            bctx.fill();
-
-            const ledCube = model.cubes.find((c) => c.name === 'Mine_Blinking_Red_LED');
-            if (ledCube) {
-                ledCube.hexColor = ledColor;
-            }
-            renderSkeletalBBModel(bctx, model, bx, by, renderAngle, {}, { scaleMultiplier: 1.12 });
+    if (canBake) {
+        const bakedBody = getOrBakeEquipmentCanvas(`mine_body_${ledColor}`, model.cubes, (bctx, bx, by) => {
+            drawClaymoreMineBody(bctx, bx, by, renderAngle, 1, ledColor);
         });
-
-        if (baked) {
-            ctx.drawImage(
-                baked,
-                cx - EQUIPMENT_BAKE_CENTER_X * scaleMultiplier,
-                cy - EQUIPMENT_BAKE_CENTER_Y * scaleMultiplier,
-                EQUIPMENT_BAKE_SIZE * scaleMultiplier,
-                EQUIPMENT_BAKE_SIZE * scaleMultiplier,
-            );
+        if (bakedBody) {
+            drawBakedEquipmentSprite(ctx, bakedBody, cx, cy, scaleMultiplier);
             return;
         }
     }
 
-    // Fallback when running headless or before .bbmodel finishes loading
-    ctx.fillStyle = 'rgba(20, 20, 20, 0.34)';
-    ctx.beginPath();
-    ctx.ellipse(
-        cx - 2.5 * scaleMultiplier,
-        cy + 3.5 * scaleMultiplier,
-        14.5 * scaleMultiplier,
-        9.5 * scaleMultiplier,
-        renderAngle,
-        0,
-        Math.PI * 2,
-    );
-    ctx.fill();
-
-    const ledCube = model.cubes.find((c) => c.name === 'Mine_Blinking_Red_LED');
-    if (ledCube) {
-        ledCube.hexColor = ledColor;
-    }
-
-    renderSkeletalBBModel(
-        ctx,
-        model,
-        cx,
-        cy,
-        renderAngle,
-        {},
-        {
-            scaleMultiplier: scaleMultiplier * 1.12,
-        },
-    );
+    drawClaymoreMineBody(ctx, cx, cy, renderAngle, scaleMultiplier, ledColor);
 }
 
 /**
@@ -407,84 +470,31 @@ export function drawDynamiteChargePack3D(
     ctx: CanvasRenderingContext2D,
     cx: number,
     cy: number,
-    angle: number = -0.14,
+    angle: number = DEFAULT_EQUIPMENT_ANGLE,
     scaleMultiplier: number = 1.0,
     nowMs: number = typeof performance !== 'undefined' ? performance.now() : Date.now(),
 ) {
     const isBrightGreen = Math.floor(nowMs / 280) % 2 === 0;
     const ledColor = isBrightGreen ? '#22c55e' : '#14532d';
 
-    const renderAngle = angle === 0 ? -0.14 : angle;
-
+    const renderAngle = angle === 0 ? DEFAULT_EQUIPMENT_ANGLE : angle;
     const model = BBMODEL_CATALOG.charge_pack;
-    if (model.isLoaded && model.cubes.length > 0) {
-        const cacheKey = `charge_pack_${renderAngle.toFixed(4)}_${ledColor}`;
-        const baked = getOrBakeEquipmentCanvas(cacheKey, model.cubes, (bctx, bx, by) => {
-            bctx.fillStyle = 'rgba(20, 20, 20, 0.36)';
-            bctx.beginPath();
-            bctx.ellipse(bx - 2.5, by + 3.5, 15, 10, renderAngle, 0, Math.PI * 2);
-            bctx.fill();
+    // Only cache the fixed battlefield orientation so rotating previews (e.g. Model Studio) do not leak canvases.
+    const canBake = renderAngle === DEFAULT_EQUIPMENT_ANGLE && model.isLoaded && model.cubes.length > 0;
 
-            for (const c of model.cubes) {
-                if (c.name === 'Dynamite_Green_Blinking_LED') {
-                    c.hexColor = ledColor;
-                } else if (c.name === 'Dynamite_Tube_Row_2' || c.name === 'Dynamite_Tube_Row_4') {
-                    c.hexColor = '#ef4444';
-                } else if (c.name === 'Dynamite_Tube_Row_1' || c.name === 'Dynamite_Tube_Row_3') {
-                    c.hexColor = '#dc2626';
-                }
-            }
-
-            renderSkeletalBBModel(bctx, model, bx, by, renderAngle, {}, { scaleMultiplier: 1.12 });
+    if (canBake) {
+        const baked = getOrBakeEquipmentCanvas(`charge_pack_full_${ledColor}`, model.cubes, (bctx, bx, by) => {
+            drawEquipmentGroundShadow(bctx, bx, by, 1, renderAngle, 15, 10, 0.36);
+            drawDynamiteChargePackBody(bctx, bx, by, renderAngle, 1, ledColor);
         });
-
         if (baked) {
-            ctx.drawImage(
-                baked,
-                cx - EQUIPMENT_BAKE_CENTER_X * scaleMultiplier,
-                cy - EQUIPMENT_BAKE_CENTER_Y * scaleMultiplier,
-                EQUIPMENT_BAKE_SIZE * scaleMultiplier,
-                EQUIPMENT_BAKE_SIZE * scaleMultiplier,
-            );
+            drawBakedEquipmentSprite(ctx, baked, cx, cy, scaleMultiplier);
             return;
         }
     }
 
-    // Fallback when running headless or before .bbmodel finishes loading
-    ctx.fillStyle = 'rgba(20, 20, 20, 0.36)';
-    ctx.beginPath();
-    ctx.ellipse(
-        cx - 2.5 * scaleMultiplier,
-        cy + 3.5 * scaleMultiplier,
-        15 * scaleMultiplier,
-        10 * scaleMultiplier,
-        renderAngle,
-        0,
-        Math.PI * 2,
-    );
-    ctx.fill();
-
-    for (const c of model.cubes) {
-        if (c.name === 'Dynamite_Green_Blinking_LED') {
-            c.hexColor = ledColor;
-        } else if (c.name === 'Dynamite_Tube_Row_2' || c.name === 'Dynamite_Tube_Row_4') {
-            c.hexColor = '#ef4444';
-        } else if (c.name === 'Dynamite_Tube_Row_1' || c.name === 'Dynamite_Tube_Row_3') {
-            c.hexColor = '#dc2626';
-        }
-    }
-
-    renderSkeletalBBModel(
-        ctx,
-        model,
-        cx,
-        cy,
-        renderAngle,
-        {},
-        {
-            scaleMultiplier: scaleMultiplier * 1.12,
-        },
-    );
+    drawEquipmentGroundShadow(ctx, cx, cy, scaleMultiplier, renderAngle, 15, 10, 0.36);
+    drawDynamiteChargePackBody(ctx, cx, cy, renderAngle, scaleMultiplier, ledColor);
 }
 
 /**
