@@ -29,6 +29,7 @@ interface BattlePresentationProps {
     isComboModalOpen: boolean;
     deathmatchFragsGoal: number;
     battleWorkspaceRef: RefObject<HTMLDivElement | null>;
+    viewportHostRef: RefObject<HTMLDivElement | null>;
     canvasRef: RefObject<HTMLCanvasElement | null>;
     leftMinimapCanvasRef: RefObject<HTMLCanvasElement | null>;
     rightMinimapCanvasRef: RefObject<HTMLCanvasElement | null>;
@@ -69,6 +70,7 @@ export const BattlePresentation: FC<BattlePresentationProps> = ({
     isComboModalOpen,
     deathmatchFragsGoal,
     battleWorkspaceRef,
+    viewportHostRef,
     canvasRef,
     leftMinimapCanvasRef,
     rightMinimapCanvasRef,
@@ -99,7 +101,7 @@ export const BattlePresentation: FC<BattlePresentationProps> = ({
         <div
             ref={battleWorkspaceRef}
             className={`battle-workspace w-full mx-auto flex flex-col gap-3 ${
-                isFullscreen ? 'h-full min-w-0 max-w-none justify-center p-3' : 'min-w-[1180px] max-w-385 px-5 py-3'
+                isFullscreen ? 'h-full min-w-0 max-w-none justify-center p-3' : 'min-w-295 max-w-385 px-5 py-3'
             }`}>
             <BattleTopHud
                 gameMode={gameMode}
@@ -133,12 +135,13 @@ export const BattlePresentation: FC<BattlePresentationProps> = ({
                 />
 
                 <div className="relative flex-1 min-w-0 bg-stone-950 flex flex-col items-center justify-center overflow-hidden">
-                    <canvas
-                        ref={canvasRef}
-                        width={CANVAS_WIDTH}
-                        height={CANVAS_HEIGHT}
+                    <div
+                        ref={viewportHostRef}
+                        role="application"
+                        aria-label={roomName}
                         onMouseMove={(event) => {
-                            const rect = event.currentTarget.getBoundingClientRect();
+                            const rect = (canvasRef.current ?? event.currentTarget).getBoundingClientRect();
+                            if (rect.width <= 0 || rect.height <= 0) return;
                             engineRef.current.mouse.x = ((event.clientX - rect.left) / rect.width) * CANVAS_WIDTH;
                             engineRef.current.mouse.y = ((event.clientY - rect.top) / rect.height) * CANVAS_HEIGHT;
                         }}
@@ -154,7 +157,7 @@ export const BattlePresentation: FC<BattlePresentationProps> = ({
                         onMouseLeave={() => {
                             engineRef.current.mouse.down = false;
                         }}
-                        className="w-full h-auto max-h-[calc(100dvh-11rem)] object-contain select-none"
+                        className="w-full h-full flex items-center justify-center select-none"
                     />
 
                     <BattleLoadingOverlay

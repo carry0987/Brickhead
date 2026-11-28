@@ -2,6 +2,11 @@ import type { FC } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { loadBBModelById, loadBBModelsByIds, subscribeBBModels } from '@/data/bbmodelCatalog';
 import { CHARACTERS, loadRoomById, subscribeRooms } from '@/data/gameCatalog';
+import {
+    computePreviewScale,
+    getActiveResolutionPreset,
+    subscribeResolutionPreset,
+} from '@/engine/rendering/renderResolution';
 import { getCharacterDisplay, getRoomDisplay } from '@/i18n/catalogI18n';
 import * as m from '@/paraglide/messages';
 import type { CharacterSpec, EnemyKind, RoomSpec } from '@/types/game';
@@ -14,6 +19,11 @@ import {
     SWF_FLOOR_STAIN_PATH_D,
 } from '@/utils/rendering/isoObstacleRenderer';
 import { getPlayerWeaponMuzzleWorldPos, preloadAllSvgEffectsWithProgress } from '@/utils/svgEffectRenderer';
+
+const AVATAR_LOGICAL_SIZE = 136;
+const ENEMY_BADGE_LOGICAL_SIZE = 120;
+const HERO_POSTER_LOGICAL_W = 640;
+const HERO_POSTER_LOGICAL_H = 420;
 
 /**
  * Directly renders the actual in-game skeletal .bbmodel for a Human Character
@@ -28,11 +38,22 @@ export const BoxheadCharacterAvatar: FC<{
         const draw = () => {
             const canvas = canvasRef.current;
             if (!canvas) return;
+            const preset = getActiveResolutionPreset();
+            const scale = computePreviewScale(preset, size, AVATAR_LOGICAL_SIZE);
+            const targetW = Math.max(AVATAR_LOGICAL_SIZE, Math.round(AVATAR_LOGICAL_SIZE * scale));
+            const targetH = Math.max(AVATAR_LOGICAL_SIZE, Math.round(AVATAR_LOGICAL_SIZE * scale));
+            if (canvas.width !== targetW || canvas.height !== targetH) {
+                canvas.width = targetW;
+                canvas.height = targetH;
+            }
             const ctx = canvas.getContext('2d');
             if (!ctx) return;
 
-            const w = canvas.width;
-            const h = canvas.height;
+            const w = AVATAR_LOGICAL_SIZE;
+            const h = AVATAR_LOGICAL_SIZE;
+            ctx.setTransform(targetW / w, 0, 0, targetH / h, 0, 0);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
             ctx.clearRect(0, 0, w, h);
 
             // Warm sand/concrete arena tile background
@@ -78,17 +99,21 @@ export const BoxheadCharacterAvatar: FC<{
         draw();
         const unsubCustom = customAssetStore.subscribe(draw);
         const unsubBB = subscribeBBModels(draw);
+        const unsubRes = subscribeResolutionPreset(draw);
+        window.addEventListener('resize', draw);
         return () => {
             unsubCustom();
             unsubBB();
+            unsubRes();
+            window.removeEventListener('resize', draw);
         };
-    }, [character]);
+    }, [character, size]);
 
     return (
         <canvas
             ref={canvasRef}
-            width={136}
-            height={136}
+            width={AVATAR_LOGICAL_SIZE}
+            height={AVATAR_LOGICAL_SIZE}
             style={{ width: size, height: size }}
             className="shrink-0 rounded-xl border-2 border-stone-700 shadow-sm select-none"
             aria-label={getCharacterDisplay(character.id).name}
@@ -106,11 +131,22 @@ export const BoxheadEnemyBadge: FC<{ kind: EnemyKind; size?: number }> = ({ kind
         const draw = () => {
             const canvas = canvasRef.current;
             if (!canvas) return;
+            const preset = getActiveResolutionPreset();
+            const scale = computePreviewScale(preset, size, ENEMY_BADGE_LOGICAL_SIZE);
+            const targetW = Math.max(ENEMY_BADGE_LOGICAL_SIZE, Math.round(ENEMY_BADGE_LOGICAL_SIZE * scale));
+            const targetH = Math.max(ENEMY_BADGE_LOGICAL_SIZE, Math.round(ENEMY_BADGE_LOGICAL_SIZE * scale));
+            if (canvas.width !== targetW || canvas.height !== targetH) {
+                canvas.width = targetW;
+                canvas.height = targetH;
+            }
             const ctx = canvas.getContext('2d');
             if (!ctx) return;
 
-            const w = canvas.width;
-            const h = canvas.height;
+            const w = ENEMY_BADGE_LOGICAL_SIZE;
+            const h = ENEMY_BADGE_LOGICAL_SIZE;
+            ctx.setTransform(targetW / w, 0, 0, targetH / h, 0, 0);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
             ctx.clearRect(0, 0, w, h);
 
             ctx.fillStyle = '#e7decb';
@@ -140,17 +176,21 @@ export const BoxheadEnemyBadge: FC<{ kind: EnemyKind; size?: number }> = ({ kind
         draw();
         const unsubCustom = customAssetStore.subscribe(draw);
         const unsubBB = subscribeBBModels(draw);
+        const unsubRes = subscribeResolutionPreset(draw);
+        window.addEventListener('resize', draw);
         return () => {
             unsubCustom();
             unsubBB();
+            unsubRes();
+            window.removeEventListener('resize', draw);
         };
-    }, [kind]);
+    }, [kind, size]);
 
     return (
         <canvas
             ref={canvasRef}
-            width={120}
-            height={120}
+            width={ENEMY_BADGE_LOGICAL_SIZE}
+            height={ENEMY_BADGE_LOGICAL_SIZE}
             style={{ width: size, height: size }}
             className="shrink-0 rounded-xl border-2 border-stone-700 shadow-sm select-none"
             aria-label={kind}
@@ -701,19 +741,32 @@ export const BoxheadRoomPreviewSvg: FC<{
  * with ZERO continuous requestAnimationFrame loop to minimize GPU resource consumption.
  */
 export const BoxheadHeroDioramaArt: FC = () => {
+    const containerRef = useRef<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
     useEffect(() => {
         const renderStaticPoster = () => {
             const canvas = canvasRef.current;
             if (!canvas) return;
+            const preset = getActiveResolutionPreset();
+            const cssWidth = containerRef.current?.getBoundingClientRect().width || HERO_POSTER_LOGICAL_W;
+            const scale = computePreviewScale(preset, cssWidth, HERO_POSTER_LOGICAL_W);
+            const targetW = Math.max(HERO_POSTER_LOGICAL_W, Math.round(HERO_POSTER_LOGICAL_W * scale));
+            const targetH = Math.max(HERO_POSTER_LOGICAL_H, Math.round(HERO_POSTER_LOGICAL_H * scale));
+            if (canvas.width !== targetW || canvas.height !== targetH) {
+                canvas.width = targetW;
+                canvas.height = targetH;
+            }
             const ctx = canvas.getContext('2d');
             if (!ctx) return;
 
             const staticPoseTick = 0.65;
             const staticNowMs = 0;
-            const w = canvas.width;
-            const h = canvas.height;
+            const w = HERO_POSTER_LOGICAL_W;
+            const h = HERO_POSTER_LOGICAL_H;
+            ctx.setTransform(targetW / w, 0, 0, targetH / h, 0, 0);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
             ctx.clearRect(0, 0, w, h);
 
             // Warm tan outer border & classic Boxhead cream-sand arena floor
@@ -851,19 +904,37 @@ export const BoxheadHeroDioramaArt: FC = () => {
         renderStaticPoster();
         const unsubCustom = customAssetStore.subscribe(renderStaticPoster);
         const unsubBB = subscribeBBModels(renderStaticPoster);
+        const unsubRes = subscribeResolutionPreset(renderStaticPoster);
+        const resizeObserver =
+            typeof ResizeObserver !== 'undefined' && containerRef.current
+                ? new ResizeObserver(() => {
+                      if (getActiveResolutionPreset() === 'auto') {
+                          renderStaticPoster();
+                      }
+                  })
+                : null;
+        if (containerRef.current) {
+            resizeObserver?.observe(containerRef.current);
+        }
+        window.addEventListener('resize', renderStaticPoster);
         return () => {
             cancelled = true;
             unsubCustom();
             unsubBB();
+            unsubRes();
+            resizeObserver?.disconnect();
+            window.removeEventListener('resize', renderStaticPoster);
         };
     }, []);
 
     return (
-        <div className="relative w-full h-full min-h-90 rounded-xl overflow-hidden border border-stone-700 bg-stone-900 flex flex-col justify-between p-6 select-none">
+        <div
+            ref={containerRef}
+            className="relative w-full h-full min-h-90 rounded-xl overflow-hidden border border-stone-700 bg-stone-900 flex flex-col justify-between p-6 select-none">
             <canvas
                 ref={canvasRef}
-                width={640}
-                height={420}
+                width={HERO_POSTER_LOGICAL_W}
+                height={HERO_POSTER_LOGICAL_H}
                 className="absolute inset-0 w-full h-full object-cover"
                 aria-label={m.poster_label()}
             />
