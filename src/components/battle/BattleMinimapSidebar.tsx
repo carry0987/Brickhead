@@ -119,8 +119,7 @@ export const BattleMinimapSidebar: FC<BattleMinimapSidebarProps> = ({
                         </div>
                         <canvas
                             ref={canvasRef}
-                            width={164}
-                            height={heightPx}
+                            style={{ aspectRatio: `164 / ${heightPx}` }}
                             className="w-full max-w-41 h-auto rounded border border-stone-700 bg-stone-950 shadow-md select-none"
                         />
                         <MinimapLegend gameMode={gameMode} />
@@ -150,8 +149,7 @@ export const BattleMinimapSidebar: FC<BattleMinimapSidebarProps> = ({
                     </div>
                     <canvas
                         ref={canvasRef}
-                        width={164}
-                        height={heightPx}
+                        style={{ aspectRatio: `164 / ${heightPx}` }}
                         className="w-full max-w-41 h-auto rounded border border-stone-700 bg-stone-950 shadow-md select-none"
                     />
                     <MinimapLegend gameMode={gameMode} />

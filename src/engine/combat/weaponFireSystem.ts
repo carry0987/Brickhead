@@ -1,12 +1,7 @@
 import { WEAPON_MAP } from '@/data/weaponCatalog';
 import type { PlacedObject, PlayerEntity, RoomSpec } from '@/types/game';
 import { circleRectCollide, clamp, dist } from '@/utils/battleGeometry';
-import {
-    addBannerToEngine,
-    spawn3DParticles,
-    spawnWallHitSmoke,
-    stampBloodOnFloorCanvas,
-} from '@/utils/floorDecalRenderer';
+import { addBannerToEngine, spawn3DParticles, spawnWallHitSmoke, stampBloodOnFloor } from '@/utils/floorDecalRenderer';
 import { ISO_Z_SCALE } from '@/utils/rendering/isoModelRenderer';
 import { soundFX } from '@/utils/sound';
 import { getPlayerWeaponMuzzleWorldPos, getWeaponMuzzleDurationMs } from '@/utils/svgEffectRenderer';
@@ -24,7 +19,7 @@ import {
 } from './weaponProgression';
 
 export function fireWeapon(ctx: CombatContext, player: PlayerEntity, now: number, isJustPressed: boolean): void {
-    const { st, floorCanvas, room, roomBounds, roomId, gameMode, friendlyFire } = ctx;
+    const { st, room, roomBounds, roomId, gameMode, friendlyFire } = ctx;
     const wId = player.currentWeapon;
     const spec = WEAPON_MAP[wId];
 
@@ -477,7 +472,7 @@ export function fireWeapon(ctx: CombatContext, player: PlayerEntity, now: number
                 targetEn.hitFlashUntil = now + 75;
                 targetEn.hurtUntil = now + 220;
                 applyKnockbackToEnemy(targetEn, fireAng, spec.knockback);
-                stampBloodOnFloorCanvas(floorCanvas, targetEn.x, targetEn.y, fireAng, 0.85);
+                stampBloodOnFloor(targetEn.x, targetEn.y, fireAng, 0.85);
                 spawn3DParticles(st, targetEn.x, targetEn.y, 15, fireAng, 'BLOOD', 3);
             } else if (hitType === 'OBJECT' && hitObj) {
                 const targetObj = hitObj as PlacedObject;
@@ -494,7 +489,7 @@ export function fireWeapon(ctx: CombatContext, player: PlayerEntity, now: number
                 targetPl.hp = Math.max(0, targetPl.hp - dmg);
                 targetPl.hurtUntil = now + 240;
                 applyKnockbackToPlayer(targetPl, fireAng, spec.knockback);
-                stampBloodOnFloorCanvas(floorCanvas, targetPl.x, targetPl.y, fireAng, 0.85);
+                stampBloodOnFloor(targetPl.x, targetPl.y, fireAng, 0.85);
                 spawn3DParticles(st, targetPl.x, targetPl.y, 14, fireAng, 'BLOOD', 3);
                 if (targetPl.hp <= 0) {
                     targetPl.isDowned = true;
@@ -711,7 +706,7 @@ export function fireWeapon(ctx: CombatContext, player: PlayerEntity, now: number
             y2: y2 - muzzle.z * ISO_Z_SCALE,
             color: '#ef4444',
             createdAt: now,
-            durationMs: 200,
+            durationMs: 250,
             sortY: railBeamSortY,
             depthStartY: y1,
             depthEndY: y2,
@@ -731,7 +726,7 @@ export function fireWeapon(ctx: CombatContext, player: PlayerEntity, now: number
                 en.hitFlashUntil = now + 100;
                 en.hurtUntil = now + 220;
                 applyKnockbackToEnemy(en, player.angle, spec.knockback);
-                stampBloodOnFloorCanvas(floorCanvas, en.x, en.y, player.angle, 1.25);
+                stampBloodOnFloor(en.x, en.y, player.angle, 1.25);
                 spawn3DParticles(st, en.x, en.y, 16, player.angle, 'BLOOD', 4);
                 incrementPlayerCombo(st, roomId, player, now);
             }
@@ -754,7 +749,7 @@ export function fireWeapon(ctx: CombatContext, player: PlayerEntity, now: number
                         other.hp = Math.max(0, other.hp - 45);
                         other.hurtUntil = now + 240;
                         applyKnockbackToPlayer(other, player.angle, spec.knockback);
-                        stampBloodOnFloorCanvas(floorCanvas, other.x, other.y, player.angle, 1);
+                        stampBloodOnFloor(other.x, other.y, player.angle, 1);
                         if (other.hp <= 0) {
                             other.isDowned = true;
                             other.downedAt = now;

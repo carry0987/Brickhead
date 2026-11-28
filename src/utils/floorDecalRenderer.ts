@@ -1,83 +1,28 @@
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from '@/data/gameCatalog';
-import type { BattleEngineState, Particle3D, RoomBounds } from '@/engine/battleTypes';
-import type { RoomSpec } from '@/types/game';
-import { drawSwfFloorStain } from './rendering/isoObstacleRenderer';
-import { drawScorchMarkSvgOnCanvas } from './svgEffectRenderer';
+import type { BattleEngineState, Particle3D } from '@/engine/battleTypes';
 
-export function initFloorBitmapOnCanvas(
-    floorCanvas: HTMLCanvasElement,
-    targetRoom: RoomSpec,
-    fallbackWorldW: number,
-    fallbackWorldH: number,
-    fallbackBounds: RoomBounds,
-): void {
-    const w = targetRoom.worldWidth || fallbackWorldW;
-    const h = targetRoom.worldHeight || fallbackWorldH;
-    const b = targetRoom.bounds || fallbackBounds;
-    floorCanvas.width = w;
-    floorCanvas.height = h;
-    const fCtx = floorCanvas.getContext('2d');
-    if (!fCtx) return;
+export type FloorDecalStampEvent =
+    | { kind: 'blood'; x: number; y: number; dirAngle: number; scale: number }
+    | { kind: 'scorch'; x: number; y: number; radius: number; isMidAir: boolean }
+    | { kind: 'particle'; x: number; y: number; size: number; color: string };
 
-    // 1. Classic Boxhead Warm Sand-Beige Arena Floor (#sprite0)
-    fCtx.fillStyle = targetRoom.floorColor || '#ebdcc7';
-    fCtx.fillRect(0, 0, w, h);
+type FloorDecalSink = (event: FloorDecalStampEvent) => void;
+let activeFloorDecalSink: FloorDecalSink | null = null;
 
-    // 2. Authentic SWF Organic Floor Stain (#sprite1 / #shape1)
-    drawSwfFloorStain(fCtx, b, targetRoom.patchColor || '#d8cccc', targetRoom.stainTransforms);
+export function setFloorDecalSink(sink: FloorDecalSink | null): void {
+    activeFloorDecalSink = sink;
 }
 
-export function stampBloodOnFloorCanvas(
-    floorCanvas: HTMLCanvasElement | null,
-    x: number,
-    y: number,
-    dirAngle: number,
-    scale: number = 1,
-): void {
-    const fCtx = floorCanvas?.getContext('2d');
-    if (!fCtx) return;
-    fCtx.save();
-    fCtx.globalAlpha = 0.72;
-    fCtx.fillStyle = '#991b1b';
-    fCtx.beginPath();
-    fCtx.ellipse(x, y, 8 * scale, 5.5 * scale, 0, 0, Math.PI * 2);
-    fCtx.fill();
-
-    // Directional splatter droplets along bullet impact vector
-    const cos = Math.cos(dirAngle);
-    const sin = Math.sin(dirAngle);
-    for (let i = 0; i < 4; i++) {
-        const distOut = (4 + Math.random() * 18) * scale;
-        const spread = (Math.random() - 0.5) * 14 * scale;
-        const bx = x + cos * distOut - sin * spread;
-        const by = y + sin * distOut + cos * spread;
-        fCtx.fillStyle = i % 2 === 0 ? '#b91c1c' : '#7f1d1d';
-        fCtx.beginPath();
-        fCtx.ellipse(bx, by, (2 + Math.random() * 4.5) * scale, (1.5 + Math.random() * 3) * scale, 0, 0, Math.PI * 2);
-        fCtx.fill();
-    }
-    fCtx.restore();
+export function stampBloodOnFloor(x: number, y: number, dirAngle: number, scale: number = 1): void {
+    activeFloorDecalSink?.({ kind: 'blood', x, y, dirAngle, scale });
 }
 
-export function stampScorchOnFloorCanvas(
-    floorCanvas: HTMLCanvasElement | null,
-    x: number,
-    y: number,
-    radius: number,
-    isMidAir: boolean = false,
-): void {
-    const fCtx = floorCanvas?.getContext('2d');
-    if (!fCtx) return;
-    drawScorchMarkSvgOnCanvas(fCtx, x, y, radius, isMidAir);
+export function stampScorchOnFloor(x: number, y: number, radius: number, isMidAir: boolean = false): void {
+    activeFloorDecalSink?.({ kind: 'scorch', x, y, radius, isMidAir });
 }
 
-export function stampParticleOnFloorCanvas(
-    st: BattleEngineState,
-    floorCanvas: HTMLCanvasElement | null,
-    pt: Particle3D,
-    now: number,
-): void {
-    // Shell casings stay on the floor for 5s and then disappear to free resources!
+export function stampParticleOnFloor(st: BattleEngineState, pt: Particle3D, now: number): void {
+    // Shell casings stay on the floor for 5s and then disappear to free resources.
     if (pt.kind === 'SHELL') {
         st.shellCasings.push({
             id: `shell-${now}-${Math.random()}`,
@@ -90,15 +35,7 @@ export function stampParticleOnFloorCanvas(
         return;
     }
 
-    const fCtx = floorCanvas?.getContext('2d');
-    if (!fCtx) return;
-    fCtx.save();
-    fCtx.globalAlpha = 0.75;
-    fCtx.fillStyle = pt.color;
-    fCtx.beginPath();
-    fCtx.ellipse(pt.x, pt.y, pt.size, pt.size * 0.7, 0, 0, Math.PI * 2);
-    fCtx.fill();
-    fCtx.restore();
+    activeFloorDecalSink?.({ kind: 'particle', x: pt.x, y: pt.y, size: pt.size, color: pt.color });
 }
 
 export function spawn3DParticles(

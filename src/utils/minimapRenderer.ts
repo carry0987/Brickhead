@@ -1,6 +1,45 @@
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from '@/data/gameCatalog';
 import type { BattleEngineState, RoomBounds } from '@/engine/battleTypes';
+import {
+    computePreviewScale,
+    getActiveResolutionPreset,
+    type ResolutionPreset,
+} from '@/engine/rendering/renderResolution';
 import type { GameMode, RoomSpec } from '@/types/game';
+
+export const MINIMAP_LOGICAL_WIDTH = 164;
+
+export interface MinimapDimensions {
+    logicalWidth: number;
+    logicalHeight: number;
+    backingWidth: number;
+    backingHeight: number;
+    scaleX: number;
+    scaleY: number;
+}
+
+export function computeMinimapDimensions(
+    worldW: number,
+    worldH: number,
+    resolutionPreset: ResolutionPreset = getActiveResolutionPreset(),
+    cssWidth: number = MINIMAP_LOGICAL_WIDTH,
+    devicePixelRatio?: number,
+): MinimapDimensions {
+    const logicalWidth = MINIMAP_LOGICAL_WIDTH;
+    const logicalHeight = Math.max(1, Math.round(MINIMAP_LOGICAL_WIDTH * (worldH / worldW)));
+    const effectiveCss = resolutionPreset === 'auto' ? cssWidth || logicalWidth : logicalWidth;
+    const scale = computePreviewScale(resolutionPreset, effectiveCss, logicalWidth, devicePixelRatio);
+    const backingWidth = Math.max(logicalWidth, Math.round(logicalWidth * scale));
+    const backingHeight = Math.max(logicalHeight, Math.round(logicalHeight * scale));
+    return {
+        logicalWidth,
+        logicalHeight,
+        backingWidth,
+        backingHeight,
+        scaleX: backingWidth / logicalWidth,
+        scaleY: backingHeight / logicalHeight,
+    };
+}
 
 export function drawSideMinimapCanvas(
     st: BattleEngineState,
@@ -15,18 +54,21 @@ export function drawSideMinimapCanvas(
     camViewH: number,
     badgeTitle: string,
     accentColor: string,
+    resolutionPreset: ResolutionPreset = getActiveResolutionPreset(),
 ): void {
     if (!targetCanvas) return;
-    const mapW = 164;
-    const mapH = Math.round(164 * (worldH / worldW));
+    const dims = computeMinimapDimensions(worldW, worldH, resolutionPreset, targetCanvas.clientWidth);
+    const mapW = dims.logicalWidth;
+    const mapH = dims.logicalHeight;
     const sx = mapW / worldW;
     const sy = mapH / worldH;
 
-    if (targetCanvas.width !== mapW) targetCanvas.width = mapW;
-    if (targetCanvas.height !== mapH) targetCanvas.height = mapH;
+    if (targetCanvas.width !== dims.backingWidth) targetCanvas.width = dims.backingWidth;
+    if (targetCanvas.height !== dims.backingHeight) targetCanvas.height = dims.backingHeight;
     const mCtx = targetCanvas.getContext('2d');
     if (!mCtx) return;
 
+    mCtx.setTransform(dims.scaleX, 0, 0, dims.scaleY, 0, 0);
     mCtx.clearRect(0, 0, mapW, mapH);
 
     // Background & Border
@@ -188,6 +230,7 @@ export function renderBattleMinimaps(
     isSplitSwapped: boolean,
     leftCanvas: HTMLCanvasElement | null,
     rightCanvas: HTMLCanvasElement | null,
+    resolutionPreset: ResolutionPreset = getActiveResolutionPreset(),
 ): void {
     const fullWorldViewW = CANVAS_WIDTH / activeCameraZoom;
     const fullWorldViewH = CANVAS_HEIGHT / activeCameraZoom;
@@ -211,6 +254,7 @@ export function renderBattleMinimaps(
             fullWorldViewH,
             leftId,
             isSplitSwapped ? '#38bdf8' : '#ef4444',
+            resolutionPreset,
         );
         drawSideMinimapCanvas(
             st,
@@ -225,6 +269,7 @@ export function renderBattleMinimaps(
             fullWorldViewH,
             rightId,
             isSplitSwapped ? '#ef4444' : '#38bdf8',
+            resolutionPreset,
         );
     } else if (gameMode === 'SOLO' || gameMode === 'COOP_AI') {
         drawSideMinimapCanvas(
@@ -240,6 +285,7 @@ export function renderBattleMinimaps(
             fullWorldViewH,
             'P1 RADAR',
             '#ef4444',
+            resolutionPreset,
         );
     } else {
         drawSideMinimapCanvas(
@@ -255,6 +301,7 @@ export function renderBattleMinimaps(
             fullWorldViewH,
             'P1 RADAR',
             '#ef4444',
+            resolutionPreset,
         );
         drawSideMinimapCanvas(
             st,
@@ -269,6 +316,7 @@ export function renderBattleMinimaps(
             fullWorldViewH,
             'P2 RADAR',
             '#38bdf8',
+            resolutionPreset,
         );
     }
 }
