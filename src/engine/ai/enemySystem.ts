@@ -1,4 +1,4 @@
-import type { PlayerEntity, RoomId, RoomSpec } from '@/types/game';
+import type { PlacedObject, PlayerEntity, RoomId, RoomSpec } from '@/types/game';
 import { circleRectCollide, clamp, dist, segmentIntersectsRect } from '@/utils/battleGeometry';
 import { spawn3DParticles, stampBloodOnFloorCanvas } from '@/utils/floorDecalRenderer';
 import { soundFX } from '@/utils/sound';
@@ -10,8 +10,15 @@ import {
     sampleFlowFieldAngle,
     traceFlowFieldPathForDebug,
 } from '../pathfinding/flowFieldPathfinding';
+import { FlatSpatialGrid } from '../spatial/flatSpatialGrid';
 import { ENEMY_COMBAT_TUNING, ENEMY_DROP_TUNING, ENEMY_MOVEMENT_TUNING, ENEMY_SPECS } from '../tuning/enemyTuning';
 import { stepAngleTowards } from './angleSteering';
+
+const placedObjectGrid = new FlatSpatialGrid(64);
+const enemyGrid = new FlatSpatialGrid(64);
+const blockingWallsScratch: PlacedObject[] = [];
+const blockingBarrelsScratch: PlacedObject[] = [];
+
 export function updateEnemiesAIAndCombat(
     st: BattleEngineState,
     floorCanvas: HTMLCanvasElement | null,
@@ -22,6 +29,32 @@ export function updateEnemiesAIAndCombat(
     gameSpeedMult: number,
     now: number,
 ): void {
+    const gridW = roomBounds.x + roomBounds.w;
+    const gridH = roomBounds.y + roomBounds.h;
+
+    placedObjectGrid.reset(gridW, gridH, st.placedObjects.length);
+    blockingWallsScratch.length = 0;
+    blockingBarrelsScratch.length = 0;
+    for (let i = 0; i < st.placedObjects.length; i++) {
+        const obj = st.placedObjects[i];
+        placedObjectGrid.insert(i, obj.x, obj.y);
+        if (obj.hp > 0) {
+            if (obj.kind === 'wall') {
+                blockingWallsScratch.push(obj);
+            } else if (obj.kind === 'barrel') {
+                blockingBarrelsScratch.push(obj);
+            }
+        }
+    }
+
+    enemyGrid.reset(gridW, gridH, st.enemies.length);
+    for (let i = 0; i < st.enemies.length; i++) {
+        const e = st.enemies[i];
+        if (e.hp > 0) {
+            enemyGrid.insert(i, e.x, e.y);
+        }
+    }
+
     for (let i = st.enemies.length - 1; i >= 0; i--) {
         const en = st.enemies[i];
         const enemySpec = ENEMY_SPECS[en.kind];
@@ -117,12 +150,11 @@ export function updateEnemiesAIAndCombat(
             const objMargin = enemySpec.obstacleClearance;
 
             // Check if direct line of sight to target player is blocked for this enemy's physical radius
-            const blockedByBarrel =
-                !isFireballDevil &&
-                st.placedObjects.some(
-                    (obj) =>
-                        obj.kind === 'barrel' &&
-                        obj.hp > 0 &&
+            let blockedByBarrel = false;
+            if (!isFireballDevil && blockingBarrelsScratch.length > 0) {
+                for (let bIdx = 0; bIdx < blockingBarrelsScratch.length; bIdx++) {
+                    const obj = blockingBarrelsScratch[bIdx];
+                    if (
                         segmentIntersectsRect(
                             en.x,
                             en.y,
@@ -132,9 +164,37 @@ export function updateEnemiesAIAndCombat(
                             obj.y - obj.radius - objMargin,
                             (obj.radius + objMargin) * 2,
                             (obj.radius + objMargin) * 2,
-                        ),
-                );
+                        )
+                    ) {
+                        blockedByBarrel = true;
+                        break;
+                    }
+                }
+            }
+            let blockedByPlacedWall = false;
+            if (!blockedByBarrel && blockingWallsScratch.length > 0) {
+                for (let wIdx = 0; wIdx < blockingWallsScratch.length; wIdx++) {
+                    const obj = blockingWallsScratch[wIdx];
+                    if (
+                        segmentIntersectsRect(
+                            en.x,
+                            en.y,
+                            tp.x,
+                            tp.y,
+                            obj.x - obj.radius - objMargin,
+                            obj.y - obj.radius - objMargin,
+                            (obj.radius + objMargin) * 2,
+                            (obj.radius + objMargin) * 2,
+                        )
+                    ) {
+                        blockedByPlacedWall = true;
+                        break;
+                    }
+                }
+            }
             const blockedByWall =
+                blockedByBarrel ||
+                blockedByPlacedWall ||
                 room.obstacles.some((obs) =>
                     segmentIntersectsRect(
                         en.x,
@@ -146,23 +206,7 @@ export function updateEnemiesAIAndCombat(
                         obs.w + obsMargin * 2,
                         obs.h + obsMargin * 2,
                     ),
-                ) ||
-                st.placedObjects.some(
-                    (obj) =>
-                        obj.kind === 'wall' &&
-                        obj.hp > 0 &&
-                        segmentIntersectsRect(
-                            en.x,
-                            en.y,
-                            tp.x,
-                            tp.y,
-                            obj.x - obj.radius - objMargin,
-                            obj.y - obj.radius - objMargin,
-                            (obj.radius + objMargin) * 2,
-                            (obj.radius + objMargin) * 2,
-                        ),
-                ) ||
-                blockedByBarrel;
+                );
 
             blockedByWallForSlide = blockedByWall;
             let desiredAngle = Math.atan2(tp.y - en.y, tp.x - en.x);
@@ -181,9 +225,11 @@ export function updateEnemiesAIAndCombat(
             // Zombies steer around barrels locally in addition to their flow-field path.
             let avoidVx = Math.cos(desiredAngle);
             let avoidVy = Math.sin(desiredAngle);
-            for (let j = 0; j < st.placedObjects.length; j++) {
-                const obj = st.placedObjects[j];
-                if (!isFireballDevil && obj.kind === 'barrel' && obj.hp > 0) {
+            if (!isFireballDevil && blockingBarrelsScratch.length > 0) {
+                const barrelQueryRadius = en.radius + 20 + enemySpec.obstacleClearance;
+                placedObjectGrid.queryRadius(en.x, en.y, barrelQueryRadius, (objIdx) => {
+                    const obj = st.placedObjects[objIdx];
+                    if (obj.kind !== 'barrel' || obj.hp <= 0) return;
                     const dx = obj.x - en.x;
                     const dy = obj.y - en.y;
                     const d = Math.hypot(dx, dy);
@@ -201,7 +247,7 @@ export function updateEnemiesAIAndCombat(
                             avoidVy += ty * weight;
                         }
                     }
-                }
+                });
             }
 
             // Soft Boids Separation Steering against nearby enemies so hordes naturally fan out
@@ -212,9 +258,10 @@ export function updateEnemiesAIAndCombat(
             const sepDampen = en.debugWallHit ? 0.28 : blockedByWall ? 0.65 : 1.0;
             let sepVx = 0;
             let sepVy = 0;
-            for (let j = 0; j < st.enemies.length; j++) {
+            const softQueryRadius = (en.radius + 24) * 1.15;
+            enemyGrid.queryRadius(en.x, en.y, softQueryRadius, (j) => {
                 const other = st.enemies[j];
-                if (other.id === en.id || other.hp <= 0) continue;
+                if (!other || other.id === en.id || other.hp <= 0) return;
                 const dx = en.x - other.x;
                 const dy = en.y - other.y;
                 const d = Math.hypot(dx, dy);
@@ -234,7 +281,7 @@ export function updateEnemiesAIAndCombat(
                         sepVy += Math.sin(fallbackAng) * strength;
                     }
                 }
-            }
+            });
             // Cap total soft separation steering magnitude so zombies still advance decisively toward the player
             const maxSepMag = en.debugWallHit ? 0.32 : 0.85;
             const sepMag = Math.hypot(sepVx, sepVy);
@@ -363,30 +410,21 @@ export function updateEnemiesAIAndCombat(
 
         let triggeredSingleMine = false;
         let hitWallThisTick = false;
+        const objQueryRadius = en.radius + 20;
         for (let pass = 0; pass < 2; pass++) {
-            st.placedObjects.forEach((obj) => {
-                const d = dist(en.x, en.y, obj.x, obj.y);
-                const minDist = en.radius + obj.radius;
-                if (d < minDist) {
-                    if (obj.kind === 'mine' && obj.armed) {
-                        if (pass === 0 && !obj.triggeredAt && !triggeredSingleMine) {
-                            obj.triggeredAt = now;
-                            triggeredSingleMine = true;
-                            soundFX.playMineDetonate();
-                        }
-                    } else if (obj.kind === 'barrel' && !isFireballDevil && objectCollision) {
-                        const pushAng = d > 0.001 ? Math.atan2(en.y - obj.y, en.x - obj.x) : en.angle + Math.PI;
-                        const nx = Math.cos(pushAng);
-                        const ny = Math.sin(pushAng);
-                        en.x = obj.x + nx * minDist;
-                        en.y = obj.y + ny * minDist;
-                        const vn = en.vx * nx + en.vy * ny;
-                        if (vn < 0) {
-                            en.vx -= vn * nx;
-                            en.vy -= vn * ny;
-                        }
-                    } else if (obj.kind === 'wall') {
-                        if (objectCollision) {
+            if (st.placedObjects.length > 0) {
+                placedObjectGrid.queryRadius(en.x, en.y, objQueryRadius, (objIdx) => {
+                    const obj = st.placedObjects[objIdx];
+                    const d = dist(en.x, en.y, obj.x, obj.y);
+                    const minDist = en.radius + obj.radius;
+                    if (d < minDist) {
+                        if (obj.kind === 'mine' && obj.armed) {
+                            if (pass === 0 && !obj.triggeredAt && !triggeredSingleMine) {
+                                obj.triggeredAt = now;
+                                triggeredSingleMine = true;
+                                soundFX.playMineDetonate();
+                            }
+                        } else if (obj.kind === 'barrel' && !isFireballDevil && objectCollision) {
                             const pushAng = d > 0.001 ? Math.atan2(en.y - obj.y, en.x - obj.x) : en.angle + Math.PI;
                             const nx = Math.cos(pushAng);
                             const ny = Math.sin(pushAng);
@@ -397,14 +435,27 @@ export function updateEnemiesAIAndCombat(
                                 en.vx -= vn * nx;
                                 en.vy -= vn * ny;
                             }
-                        }
-                        if (pass === 0 && now - en.lastAttackTime > ENEMY_COMBAT_TUNING.objectAttackCooldownMs) {
-                            en.lastAttackTime = now;
-                            obj.hp -= en.damage;
+                        } else if (obj.kind === 'wall') {
+                            if (objectCollision) {
+                                const pushAng = d > 0.001 ? Math.atan2(en.y - obj.y, en.x - obj.x) : en.angle + Math.PI;
+                                const nx = Math.cos(pushAng);
+                                const ny = Math.sin(pushAng);
+                                en.x = obj.x + nx * minDist;
+                                en.y = obj.y + ny * minDist;
+                                const vn = en.vx * nx + en.vy * ny;
+                                if (vn < 0) {
+                                    en.vx -= vn * nx;
+                                    en.vy -= vn * ny;
+                                }
+                            }
+                            if (pass === 0 && now - en.lastAttackTime > ENEMY_COMBAT_TUNING.objectAttackCooldownMs) {
+                                en.lastAttackTime = now;
+                                obj.hp -= en.damage;
+                            }
                         }
                     }
-                }
-            });
+                });
+            }
 
             // Static map obstacle collision uses a 14px navigation footprint (28px diameter)
             // so Devils (combat hitbox 22px / 44px diameter) can physically pass through 32px corridors in Tight / Tight 2!
@@ -459,10 +510,17 @@ export function updateEnemiesAIAndCombat(
     const enemyCount = st.enemies.length;
     if (enemyCount > 1) {
         for (let pass = 0; pass < 2; pass++) {
+            enemyGrid.reset(gridW, gridH, enemyCount);
+            for (let i = 0; i < enemyCount; i++) {
+                enemyGrid.insert(i, st.enemies[i].x, st.enemies[i].y);
+            }
+
             for (let i = 0; i < enemyCount; i++) {
                 const a = st.enemies[i];
                 const massA = a.massKg ?? ENEMY_SPECS[a.kind].massKg;
-                for (let j = i + 1; j < enemyCount; j++) {
+                const pairQueryRadius = (a.radius + 24) * 0.8;
+                enemyGrid.queryRadius(a.x, a.y, pairQueryRadius, (j) => {
+                    if (j <= i) return;
                     const b = st.enemies[j];
                     // When squeezing past walls/doorways, use 14px navigation radius so two Devils don't wedge each other in a 32px doorway
                     const squeezingWall = Boolean(a.debugWallHit || b.debugWallHit);
@@ -507,11 +565,12 @@ export function updateEnemiesAIAndCombat(
                             b.vy += ny * impulse * shareB;
                         }
                     }
-                }
+                });
             }
 
             // Re-clamp against players, barrels/fake walls, room obstacles, and room bounds
             // so enemy-to-enemy pushing can never shove a monster inside a wall or barrel
+            const hasBlockingPlaced = blockingWallsScratch.length > 0 || blockingBarrelsScratch.length > 0;
             for (let i = 0; i < enemyCount; i++) {
                 const en = st.enemies[i];
                 if (objectCollision) {
@@ -527,17 +586,20 @@ export function updateEnemiesAIAndCombat(
                         }
                     }
 
-                    for (let oIdx = 0; oIdx < st.placedObjects.length; oIdx++) {
-                        const obj = st.placedObjects[oIdx];
-                        if ((obj.kind === 'wall' || (en.kind !== 'devil' && obj.kind === 'barrel')) && obj.hp > 0) {
-                            const d = dist(en.x, en.y, obj.x, obj.y);
-                            const minDist = en.radius + obj.radius;
-                            if (d < minDist) {
-                                const pushAng = d > 0.001 ? Math.atan2(en.y - obj.y, en.x - obj.x) : en.angle + Math.PI;
-                                en.x = obj.x + Math.cos(pushAng) * minDist;
-                                en.y = obj.y + Math.sin(pushAng) * minDist;
+                    if (hasBlockingPlaced) {
+                        placedObjectGrid.queryRadius(en.x, en.y, en.radius + 20, (oIdx) => {
+                            const obj = st.placedObjects[oIdx];
+                            if ((obj.kind === 'wall' || (en.kind !== 'devil' && obj.kind === 'barrel')) && obj.hp > 0) {
+                                const d = dist(en.x, en.y, obj.x, obj.y);
+                                const minDist = en.radius + obj.radius;
+                                if (d < minDist) {
+                                    const pushAng =
+                                        d > 0.001 ? Math.atan2(en.y - obj.y, en.x - obj.x) : en.angle + Math.PI;
+                                    en.x = obj.x + Math.cos(pushAng) * minDist;
+                                    en.y = obj.y + Math.sin(pushAng) * minDist;
+                                }
                             }
-                        }
+                        });
                     }
                 }
 

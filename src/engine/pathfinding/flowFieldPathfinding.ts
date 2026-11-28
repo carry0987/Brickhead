@@ -129,6 +129,64 @@ export function initRoomFlowField(st: BattleEngineState, activeRoom: RoomSpec, a
     st.lastFlowUpdate = 0;
 }
 
+let cachedDynamicGrid = new Uint8Array(0);
+const DYNAMIC_CELL_CLEAR = 0;
+const DYNAMIC_CELL_WALL = 1;
+const DYNAMIC_CELL_IMPASSABLE = 2;
+
+function buildDynamicObstacleGrid(
+    st: BattleEngineState,
+    cols: number,
+    rows: number,
+    extraRadiusPad: number,
+    barrelsAreImpassable: boolean,
+): Uint8Array {
+    const totalCells = cols * rows;
+    if (cachedDynamicGrid.length < totalCells) {
+        cachedDynamicGrid = new Uint8Array(totalCells);
+    } else {
+        cachedDynamicGrid.fill(DYNAMIC_CELL_CLEAR, 0, totalCells);
+    }
+
+    for (let i = 0; i < st.placedObjects.length; i++) {
+        const obj = st.placedObjects[i];
+        if ((obj.kind !== 'wall' && obj.kind !== 'barrel') || obj.hp <= 0) continue;
+
+        const isImpassableBarrel = barrelsAreImpassable && obj.kind === 'barrel';
+        const obstaclePad = isImpassableBarrel
+            ? ENEMY_SPECS.zombie.radius + ZOMBIE_BARREL_SAFETY_MARGIN
+            : extraRadiusPad;
+        const pad = obj.radius + obstaclePad;
+        const padSq = pad * pad;
+
+        const minC = clamp(Math.floor((obj.x - pad) / FLOW_CELL), 0, cols - 1);
+        const maxC = clamp(Math.floor((obj.x + pad) / FLOW_CELL), 0, cols - 1);
+        const minR = clamp(Math.floor((obj.y - pad) / FLOW_CELL), 0, rows - 1);
+        const maxR = clamp(Math.floor((obj.y + pad) / FLOW_CELL), 0, rows - 1);
+
+        for (let r = minR; r <= maxR; r++) {
+            const cy = r * FLOW_CELL + FLOW_CELL * 0.5;
+            const dy = cy - obj.y;
+            const dySq = dy * dy;
+            const rowOffset = r * cols;
+            for (let c = minC; c <= maxC; c++) {
+                const cx = c * FLOW_CELL + FLOW_CELL * 0.5;
+                const dx = cx - obj.x;
+                if (dx * dx + dySq <= padSq) {
+                    const idx = rowOffset + c;
+                    if (isImpassableBarrel) {
+                        cachedDynamicGrid[idx] = DYNAMIC_CELL_IMPASSABLE;
+                    } else if (cachedDynamicGrid[idx] === DYNAMIC_CELL_CLEAR) {
+                        cachedDynamicGrid[idx] = DYNAMIC_CELL_WALL;
+                    }
+                }
+            }
+        }
+    }
+
+    return cachedDynamicGrid;
+}
+
 function getCellDynamicStepCost(
     st: BattleEngineState,
     cx: number,
@@ -160,20 +218,30 @@ function getCellDynamicStepCost(
     return overlapsDynamicObstacle ? DYNAMIC_WALL_COST : 1;
 }
 
-function segmentCutsThroughZombieBarrel(
-    st: BattleEngineState,
-    startX: number,
-    startY: number,
-    endX: number,
-    endY: number,
-): boolean {
+const nearbyBarrelsScratch: Array<{ x: number; y: number; radius: number }> = [];
+
+function collectNearbyBarrels(st: BattleEngineState, x: number, y: number, maxRange: number): void {
+    nearbyBarrelsScratch.length = 0;
+    for (let i = 0; i < st.placedObjects.length; i++) {
+        const obj = st.placedObjects[i];
+        if (obj.kind !== 'barrel' || obj.hp <= 0) continue;
+        const reach = maxRange + obj.radius + ENEMY_SPECS.zombie.radius + ZOMBIE_BARREL_SAFETY_MARGIN;
+        const dx = obj.x - x;
+        const dy = obj.y - y;
+        if (dx * dx + dy * dy <= reach * reach) {
+            nearbyBarrelsScratch.push(obj);
+        }
+    }
+}
+
+function segmentCutsThroughZombieBarrel(startX: number, startY: number, endX: number, endY: number): boolean {
+    if (nearbyBarrelsScratch.length === 0) return false;
     const segmentX = endX - startX;
     const segmentY = endY - startY;
     const segmentLengthSquared = segmentX * segmentX + segmentY * segmentY;
 
-    for (let i = 0; i < st.placedObjects.length; i++) {
-        const obj = st.placedObjects[i];
-        if (obj.kind !== 'barrel' || obj.hp <= 0) continue;
+    for (let i = 0; i < nearbyBarrelsScratch.length; i++) {
+        const obj = nearbyBarrelsScratch[i];
 
         const clearance = obj.radius + ENEMY_SPECS.zombie.radius + ZOMBIE_BARREL_SAFETY_MARGIN;
         const clearanceSquared = clearance * clearance;
@@ -215,6 +283,7 @@ function computeWeightedFlowGrid(
     const cols = st.flowCols;
     const rows = st.flowRows;
     distMap.fill(-1);
+    const dynamicGrid = buildDynamicObstacleGrid(st, cols, rows, extraRadiusPad, barrelsAreImpassable);
 
     // Use a lightweight Dijkstra priority queue. Oil barrels are impassable to zombies,
     // while fake walls retain a finite cost so enemies can still route toward them to attack.
@@ -288,12 +357,7 @@ function computeWeightedFlowGrid(
                     const nr = gr + dr;
                     if (nc >= 0 && nc < cols && nr >= 0 && nr < rows) {
                         const nIdx = nr * cols + nc;
-                        const cellX = nc * FLOW_CELL + FLOW_CELL * 0.5;
-                        const cellY = nr * FLOW_CELL + FLOW_CELL * 0.5;
-                        if (
-                            blockedGrid[nIdx] !== 1 &&
-                            getCellDynamicStepCost(st, cellX, cellY, extraRadiusPad, barrelsAreImpassable) !== null
-                        ) {
+                        if (blockedGrid[nIdx] !== 1 && dynamicGrid[nIdx] !== DYNAMIC_CELL_IMPASSABLE) {
                             // Avoid diagonal seeding across a hard corner
                             if (
                                 Math.abs(dr) === 1 &&
@@ -322,12 +386,10 @@ function computeWeightedFlowGrid(
                         const nr = gr + dr;
                         if (nc >= 0 && nc < cols && nr >= 0 && nr < rows) {
                             const nIdx = nr * cols + nc;
-                            const cellX = nc * FLOW_CELL + FLOW_CELL * 0.5;
-                            const cellY = nr * FLOW_CELL + FLOW_CELL * 0.5;
                             if (
                                 blockedGrid[nIdx] !== 1 &&
                                 distMap[nIdx] === -1 &&
-                                getCellDynamicStepCost(st, cellX, cellY, extraRadiusPad, barrelsAreImpassable) !== null
+                                dynamicGrid[nIdx] !== DYNAMIC_CELL_IMPASSABLE
                             ) {
                                 distMap[nIdx] = 2;
                                 pushHeap(nIdx, 2);
@@ -366,11 +428,11 @@ function computeWeightedFlowGrid(
                 const isHardWall = blockedGrid[nIdx] === 1;
                 if (isHardWall) continue;
 
-                const softWallPenalty = blockedGrid[nIdx] === 1 ? 6 : blockedGrid[nIdx] === 2 ? 2 : 0;
-                const cx = nc * FLOW_CELL + FLOW_CELL * 0.5;
-                const cy = nr * FLOW_CELL + FLOW_CELL * 0.5;
-                const dynamicStepCost = getCellDynamicStepCost(st, cx, cy, extraRadiusPad, barrelsAreImpassable);
-                if (dynamicStepCost === null) continue;
+                const dynState = dynamicGrid[nIdx];
+                if (dynState === DYNAMIC_CELL_IMPASSABLE) continue;
+                const dynamicStepCost = dynState === DYNAMIC_CELL_WALL ? DYNAMIC_WALL_COST : 1;
+
+                const softWallPenalty = blockedGrid[nIdx] === 2 ? 2 : 0;
                 const stepCost = dynamicStepCost + softWallPenalty;
                 const nextD = curD + stepCost;
 
@@ -433,6 +495,9 @@ export function sampleFlowFieldAngle(
 
     let bestScore = Infinity;
     const candidates: Array<{ vx: number; vy: number; score: number }> = [];
+    if (!isDevil) {
+        collectNearbyBarrels(st, x, y, FLOW_CELL * 3);
+    }
 
     // Search 1-cell and 2-cell rings for smooth steering around corners and barrels
     for (let dr = -2; dr <= 2; dr++) {
@@ -447,7 +512,7 @@ export function sampleFlowFieldAngle(
 
             const cellX = nc * FLOW_CELL + FLOW_CELL * 0.5;
             const cellY = nr * FLOW_CELL + FLOW_CELL * 0.5;
-            if (!isDevil && segmentCutsThroughZombieBarrel(st, x, y, cellX, cellY)) {
+            if (!isDevil && segmentCutsThroughZombieBarrel(x, y, cellX, cellY)) {
                 continue;
             }
 

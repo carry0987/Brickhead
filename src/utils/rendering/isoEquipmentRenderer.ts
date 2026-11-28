@@ -269,6 +269,42 @@ export function drawFakeWallOctagon3D(
     renderFakeWallOctagon3DDirect(ctx, cx, cy, scaleMultiplier);
 }
 
+const EQUIPMENT_BAKE_SIZE = 96;
+const EQUIPMENT_BAKE_CENTER_X = 48;
+const EQUIPMENT_BAKE_CENTER_Y = 56;
+const EQUIPMENT_BAKE_SCALE = 2;
+
+const bakedEquipmentCache = new WeakMap<object, Map<string, HTMLCanvasElement>>();
+
+function getOrBakeEquipmentCanvas(
+    cacheKey: string,
+    cubesRef: object,
+    drawModelFn: (bctx: CanvasRenderingContext2D, cx: number, cy: number) => void,
+): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+
+    let perModelCache = bakedEquipmentCache.get(cubesRef);
+    if (!perModelCache) {
+        perModelCache = new Map<string, HTMLCanvasElement>();
+        bakedEquipmentCache.set(cubesRef, perModelCache);
+    }
+
+    const existing = perModelCache.get(cacheKey);
+    if (existing) return existing;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = EQUIPMENT_BAKE_SIZE * EQUIPMENT_BAKE_SCALE;
+    canvas.height = EQUIPMENT_BAKE_SIZE * EQUIPMENT_BAKE_SCALE;
+    const bctx = canvas.getContext('2d');
+    if (!bctx) return null;
+
+    bctx.scale(EQUIPMENT_BAKE_SCALE, EQUIPMENT_BAKE_SCALE);
+    drawModelFn(bctx, EQUIPMENT_BAKE_CENTER_X, EQUIPMENT_BAKE_CENTER_Y);
+
+    perModelCache.set(cacheKey, canvas);
+    return canvas;
+}
+
 /**
  * Renders the Claymore mine in true 3D .bbmodel perspective.
  * matching the reference screenshot:
@@ -290,7 +326,46 @@ export function drawClaymoreMine3D(
 
     const renderAngle = angle === 0 ? -0.14 : angle;
 
-    // 3D Ground Shadow
+    // Triggered high-speed warning pulse ring on the floor when stepped on by a monster
+    if (isTriggered && isBrightRed) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 19 * scaleMultiplier, 12.5 * scaleMultiplier, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    const model = BBMODEL_CATALOG.mine;
+    if (model.isLoaded && model.cubes.length > 0) {
+        const cacheKey = `mine_${renderAngle.toFixed(4)}_${ledColor}`;
+        const baked = getOrBakeEquipmentCanvas(cacheKey, model.cubes, (bctx, bx, by) => {
+            bctx.fillStyle = 'rgba(20, 20, 20, 0.34)';
+            bctx.beginPath();
+            bctx.ellipse(bx - 2.5, by + 3.5, 14.5, 9.5, renderAngle, 0, Math.PI * 2);
+            bctx.fill();
+
+            const ledCube = model.cubes.find((c) => c.name === 'Mine_Blinking_Red_LED');
+            if (ledCube) {
+                ledCube.hexColor = ledColor;
+            }
+            renderSkeletalBBModel(bctx, model, bx, by, renderAngle, {}, { scaleMultiplier: 1.12 });
+        });
+
+        if (baked) {
+            ctx.drawImage(
+                baked,
+                cx - EQUIPMENT_BAKE_CENTER_X * scaleMultiplier,
+                cy - EQUIPMENT_BAKE_CENTER_Y * scaleMultiplier,
+                EQUIPMENT_BAKE_SIZE * scaleMultiplier,
+                EQUIPMENT_BAKE_SIZE * scaleMultiplier,
+            );
+            return;
+        }
+    }
+
+    // Fallback when running headless or before .bbmodel finishes loading
     ctx.fillStyle = 'rgba(20, 20, 20, 0.34)';
     ctx.beginPath();
     ctx.ellipse(
@@ -304,19 +379,6 @@ export function drawClaymoreMine3D(
     );
     ctx.fill();
 
-    // Triggered high-speed warning pulse ring on the floor when stepped on by a monster
-    if (isTriggered && isBrightRed) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, 19 * scaleMultiplier, 12.5 * scaleMultiplier, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-    }
-
-    // Update the 3D LED cube color in the .bbmodel before rendering all 3D cubes
-    const model = BBMODEL_CATALOG.mine;
     const ledCube = model.cubes.find((c) => c.name === 'Mine_Blinking_Red_LED');
     if (ledCube) {
         ledCube.hexColor = ledColor;
@@ -354,7 +416,41 @@ export function drawDynamiteChargePack3D(
 
     const renderAngle = angle === 0 ? -0.14 : angle;
 
-    // 3D Ground Shadow
+    const model = BBMODEL_CATALOG.charge_pack;
+    if (model.isLoaded && model.cubes.length > 0) {
+        const cacheKey = `charge_pack_${renderAngle.toFixed(4)}_${ledColor}`;
+        const baked = getOrBakeEquipmentCanvas(cacheKey, model.cubes, (bctx, bx, by) => {
+            bctx.fillStyle = 'rgba(20, 20, 20, 0.36)';
+            bctx.beginPath();
+            bctx.ellipse(bx - 2.5, by + 3.5, 15, 10, renderAngle, 0, Math.PI * 2);
+            bctx.fill();
+
+            for (const c of model.cubes) {
+                if (c.name === 'Dynamite_Green_Blinking_LED') {
+                    c.hexColor = ledColor;
+                } else if (c.name === 'Dynamite_Tube_Row_2' || c.name === 'Dynamite_Tube_Row_4') {
+                    c.hexColor = '#ef4444';
+                } else if (c.name === 'Dynamite_Tube_Row_1' || c.name === 'Dynamite_Tube_Row_3') {
+                    c.hexColor = '#dc2626';
+                }
+            }
+
+            renderSkeletalBBModel(bctx, model, bx, by, renderAngle, {}, { scaleMultiplier: 1.12 });
+        });
+
+        if (baked) {
+            ctx.drawImage(
+                baked,
+                cx - EQUIPMENT_BAKE_CENTER_X * scaleMultiplier,
+                cy - EQUIPMENT_BAKE_CENTER_Y * scaleMultiplier,
+                EQUIPMENT_BAKE_SIZE * scaleMultiplier,
+                EQUIPMENT_BAKE_SIZE * scaleMultiplier,
+            );
+            return;
+        }
+    }
+
+    // Fallback when running headless or before .bbmodel finishes loading
     ctx.fillStyle = 'rgba(20, 20, 20, 0.36)';
     ctx.beginPath();
     ctx.ellipse(
@@ -368,7 +464,6 @@ export function drawDynamiteChargePack3D(
     );
     ctx.fill();
 
-    const model = BBMODEL_CATALOG.charge_pack;
     for (const c of model.cubes) {
         if (c.name === 'Dynamite_Green_Blinking_LED') {
             c.hexColor = ledColor;
