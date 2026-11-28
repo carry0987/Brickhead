@@ -24,8 +24,9 @@ The game runs entirely in the browser. It is a static React application with no 
 - **Local co-op recovery mechanics**: stand near a downed teammate to revive them.
 - **Supply crates** that replenish health or ammunition.
 - **Map viewer and model studio** for inspecting arenas, spawn points, `.bbmodel` assets, bones, and animations.
-- **Traditional Chinese and English UI**. Changing the language reloads the page so Canvas-rendered text and game state start in a consistent locale.
-- **Browser-local persistence** for settings, control bindings, volume, and personal records.
+- **GPU-accelerated rendering & selectable resolution**: powered by PixiJS 8 (WebGPU preferred, WebGL2 fallback) with persistent lobby pre-warming and selectable render resolution presets (**Auto**, **1080p**, **2K**, **4K**) in the lobby.
+- **Traditional Chinese and English UI**. Changing the language reloads the page so rendered text and game state start in a consistent locale.
+- **Browser-local persistence** for settings, render resolution, control bindings, volume, and personal records.
 
 ## Game Modes
 
@@ -41,7 +42,7 @@ The game runs entirely in the browser. It is a static React application with no 
 ### The core loop
 
 1. Select a mode, character, and arena in the lobby.
-2. Choose gameplay options such as difficulty, game speed, minimap visibility, and starting horde number.
+2. Adjust gameplay options, render resolution (Auto / 1080p / 2K / 4K), volume, or keybindings if desired.
 3. Defeat enemies before the combo timer expires.
 4. Reach combo milestones to unlock new weapons and upgrades.
 5. Use walls, barrels, mines, explosives, and arena geometry to control horde paths.
@@ -71,10 +72,11 @@ Connect controllers via USB or Bluetooth and press a button if the browser has n
 - [React](https://react.dev/) 19
 - [TypeScript](https://www.typescriptlang.org/)
 - [Vite](https://vite.dev/)
+- [PixiJS](https://pixijs.com/) 8 (WebGPU with WebGL2 fallback) for GPU-accelerated battlefield rendering, with React for the lobby, overlays, menus, and accessibility UI
 - [Tailwind CSS](https://tailwindcss.com/)
 - [Biome](https://biomejs.dev/)
+- [Vitest](https://vitest.dev/)
 - [Paraglide JS](https://inlang.com/m/gerre34r/library-inlang-paraglideJs) for typed localization
-- Canvas rendering for the battlefield, with React for the lobby, overlays, menus, and accessibility UI
 
 ## Project Structure
 
@@ -82,11 +84,12 @@ Connect controllers via USB or Bluetooth and press a button if the browser has n
 src/
   components/      React lobby, modal, HUD, and battle UI components
   data/            Locale-neutral game catalogs, map loading, and model catalogs
-  engine/          Combat, AI, pathfinding, world state, and Canvas rendering
+  engine/          Combat, AI, pathfinding, world state, and PixiJS GPU rendering
   i18n/            Presentation adapters between stable game IDs and localized messages
   paraglide/       Generated Paraglide output; do not edit manually
   types/           Shared game and engine types
   utils/           Rendering, audio, storage, asset, and geometry utilities
+tests/             Vitest unit tests
 i18n/
   messages/        zh-TW and English message catalogs
 public/
@@ -139,6 +142,7 @@ Run the checks before opening a pull request:
 pnpm i18n:compile
 pnpm lint
 pnpm typecheck
+pnpm test
 pnpm build
 ```
 
@@ -165,6 +169,7 @@ The release workflow in [release.yml](.github/workflows/release.yml) deploys the
 BRICKHEAD stores the following data only in the current browser:
 
 - Gameplay settings
+- Render resolution preset
 - Keyboard bindings
 - Audio volume
 - Personal best scores, survival time, combo, and arena records
