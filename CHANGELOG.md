@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/carry0987/Brickhead/compare/v1.4.0...v1.4.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* **rendering:** eliminate railgun beam gaps when turning ([fc44f18](https://github.com/carry0987/Brickhead/commit/fc44f1807a0a9f573fd78455edd3712c07e32aff))
+
 ## [1.4.0](https://github.com/carry0987/Brickhead/compare/v1.3.1...v1.4.0) (2026-11-02)
 
 
