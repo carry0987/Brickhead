@@ -7,7 +7,7 @@ import {
     drawRocketSmokeFrameOnCanvas,
 } from '@/utils/svgEffectRenderer';
 import type { BattleEngineState } from '../battleTypes';
-import { splitBeamByDepth } from './beamDepthSegments';
+import { splitBeamBySceneOccluders } from './beamDepthSegments';
 import type { WorldRenderItem, WorldVisibleBounds } from './worldRenderQueue';
 
 export function enqueueWorldProjectiles(
@@ -18,18 +18,25 @@ export function enqueueWorldProjectiles(
     now: number,
 ): void {
     const { left: visLeft, right: visRight, top: visTop } = visible;
-    // Split railgun beams at depth changes so a single wall cannot hide the entire beam.
-    const sceneDepths = renderQueue.map((item) => item.sortY);
+    // Split railgun beams only at depths of nearby occluders so distant objects never fragment the beam.
+    const sceneOccluders = renderQueue.map((item) => ({ sortY: item.sortY, xRange: item.xRange }));
     st.beams.forEach((bm) => {
         const segments =
             bm.depthStartY !== undefined && bm.depthEndY !== undefined
-                ? splitBeamByDepth(bm.depthStartY, bm.depthEndY, sceneDepths)
+                ? splitBeamBySceneOccluders(bm.x1, bm.depthStartY, bm.x2, bm.depthEndY, sceneOccluders)
                 : [{ start: 0, end: 1, sortY: bm.sortY ?? Math.max(bm.y1, bm.y2) }];
-        for (const segment of segments) {
-            const x1 = bm.x1 + (bm.x2 - bm.x1) * segment.start;
-            const y1 = bm.y1 + (bm.y2 - bm.y1) * segment.start;
-            const x2 = bm.x1 + (bm.x2 - bm.x1) * segment.end;
-            const y2 = bm.y1 + (bm.y2 - bm.y1) * segment.end;
+        const beamLen = Math.hypot(bm.x2 - bm.x1, bm.y2 - bm.y1);
+        const ux = beamLen > 1e-6 ? (bm.x2 - bm.x1) / beamLen : 0;
+        const uy = beamLen > 1e-6 ? (bm.y2 - bm.y1) / beamLen : 0;
+        const joinOverlapPx = segments.length > 1 ? 0.3 : 0;
+
+        segments.forEach((segment, idx) => {
+            const startPad = idx > 0 ? joinOverlapPx : 0;
+            const endPad = idx < segments.length - 1 ? joinOverlapPx : 0;
+            const x1 = bm.x1 + (bm.x2 - bm.x1) * segment.start - ux * startPad;
+            const y1 = bm.y1 + (bm.y2 - bm.y1) * segment.start - uy * startPad;
+            const x2 = bm.x1 + (bm.x2 - bm.x1) * segment.end + ux * endPad;
+            const y2 = bm.y1 + (bm.y2 - bm.y1) * segment.end + uy * endPad;
             renderQueue.push({
                 sortY: segment.sortY,
                 draw: () => {
@@ -44,6 +51,7 @@ export function enqueueWorldProjectiles(
                         ctx.lineTo(x2, y2);
                         ctx.stroke();
                     } else {
+                        ctx.lineCap = 'butt';
                         ctx.strokeStyle = bm.color;
                         ctx.lineWidth = 10 * (1 - p * 0.5);
                         ctx.beginPath();
@@ -61,7 +69,7 @@ export function enqueueWorldProjectiles(
                     ctx.restore();
                 },
             });
-        }
+        });
     });
 
     // Authentic 6-Frame Boxhead Smoke Puffs (`DefineSprite_580_Effect.RocketSmoke`) & 15-Frame Fake Wall Collapse Smoke (`DefineSprite_626`) inside 2.5D renderQueue

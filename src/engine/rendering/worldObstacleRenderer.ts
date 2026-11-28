@@ -139,6 +139,7 @@ export function enqueueWorldObstacles(
         }
         renderQueue.push({
             sortY: box.y - 10,
+            xRange: [box.x - 24, box.x + 24],
             draw: () => {
                 drawBBModelAsset3D(ctx, 'red_box', box.x, box.y, 0, 0, 1.0);
             },
@@ -153,6 +154,7 @@ export function enqueueWorldObstacles(
         const neighborFlags = obstacleNeighborMap.get(obsIdx);
         renderQueue.push({
             sortY: obs.y + obs.h - (obs.style === 'pyramid_pillar' ? 0 : 0.5),
+            xRange: [obs.x - 16, obs.x + obs.w + 16],
             draw: () => {
                 drawExtrudedBlock(
                     ctx,
@@ -181,6 +183,7 @@ export function enqueueWorldObstacles(
         if (obj.kind === 'mine') {
             renderQueue.push({
                 sortY: obj.y - 6,
+                xRange: [obj.x - 18, obj.x + 18],
                 draw: () => {
                     drawBBModelAsset3D(ctx, 'mine', obj.x, obj.y, 0, 0, 1.0, {
                         isTriggered: Boolean(obj.triggeredAt),
@@ -191,6 +194,7 @@ export function enqueueWorldObstacles(
         } else if (obj.kind === 'charge_pack') {
             renderQueue.push({
                 sortY: obj.y - 6,
+                xRange: [obj.x - 18, obj.x + 18],
                 draw: () => {
                     drawBBModelAsset3D(ctx, 'charge_pack', obj.x, obj.y, 0, 0, 1.0, {
                         nowMs: now,
@@ -200,6 +204,7 @@ export function enqueueWorldObstacles(
         } else if (obj.kind === 'wall') {
             renderQueue.push({
                 sortY: obj.y + obj.h / 2,
+                xRange: [obj.x - obj.radius - 16, obj.x + obj.radius + 16],
                 draw: () => {
                     drawBBModelAsset3D(ctx, 'wall', obj.x, obj.y, 0, 0, 1.0, {
                         damageRatio: obj.hp / Math.max(1, obj.maxHp),
@@ -209,6 +214,7 @@ export function enqueueWorldObstacles(
         } else if (obj.kind === 'barrel') {
             renderQueue.push({
                 sortY: obj.y + 6,
+                xRange: [obj.x - obj.radius - 16, obj.x + obj.radius + 16],
                 draw: () => {
                     drawBBModelAsset3D(ctx, 'barrel', obj.x, obj.y, 0, 0, 1.0);
                 },

@@ -1,5 +1,6 @@
 export interface WorldRenderItem {
     sortY: number;
+    xRange?: readonly [number, number];
     draw: () => void;
 }
 
