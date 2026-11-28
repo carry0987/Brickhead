@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.0.1](https://github.com/carry0987/Brickhead/compare/v2.0.0...v2.0.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* **docs:** update README for PixiJS v8 engine and lobby resolution settings ([7f32141](https://github.com/carry0987/Brickhead/commit/7f321411c666ef0d4cd0f6ced5d8950b821dfc01))
+
+
+### Performance Improvements
+
+* **renderer:** eliminate battle entry black screen with persistent pre-warming ([b7e48ea](https://github.com/carry0987/Brickhead/commit/b7e48ea6a5e55e8644da554efe32ec33f27f292d))
+
 ## [2.0.0](https://github.com/carry0987/Brickhead/compare/v1.4.4...v2.0.0) (2026-11-28)
 
 
