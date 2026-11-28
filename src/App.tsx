@@ -31,9 +31,9 @@ import { useGameToast } from './components/ui/GameToastProvider';
 import { LanguageMenu } from './components/ui/LanguageMenu';
 import { ALL_BBMODEL_IDS, loadStandaloneBBModelAssets } from './data/bbmodelCatalog';
 import { CHARACTERS, loadAllRooms, loadMapsIndex, ROOMS, subscribeRooms } from './data/gameCatalog';
-import { pixiBattleManager } from './engine/rendering/pixi/pixiBattleManager';
+import { estimateBattleViewportCssWidth, pixiBattleManager } from './engine/rendering/pixi/pixiBattleManager';
 import {
-    cycleResolutionPreset,
+    computeRenderResolution,
     loadSavedResolutionPreset,
     RESOLUTION_PRESETS,
     type ResolutionPreset,
@@ -115,7 +115,15 @@ function formatKeyLabel(key: string): string {
 }
 
 type MenuStep = 'STARTUP_LOADING' | 'MODE_SELECT' | 'LOBBY';
-type LobbySubView = 'MAIN' | 'OPTIONS' | 'STARTING_WAVE' | 'CONTROLS' | 'AI_PARTNER' | 'SOUND' | 'HIGHSCORES';
+type LobbySubView =
+    | 'MAIN'
+    | 'OPTIONS'
+    | 'RESOLUTION'
+    | 'STARTING_WAVE'
+    | 'CONTROLS'
+    | 'AI_PARTNER'
+    | 'SOUND'
+    | 'HIGHSCORES';
 
 export default function App() {
     const { notify } = useGameToast();
@@ -159,20 +167,20 @@ export default function App() {
     const [roomId, setRoomId] = useState<RoomId>('room_01');
     const [resolutionPreset, setResolutionPreset] = useState<ResolutionPreset>(() => loadSavedResolutionPreset());
 
-    const handleSetResolutionPreset = useCallback((next: ResolutionPreset) => {
-        soundFX.playClick();
-        setResolutionPreset(next);
-        saveResolutionPreset(next);
-    }, []);
-
-    const handleCycleResolutionPreset = useCallback(() => {
-        soundFX.playClick();
-        setResolutionPreset((prev) => {
-            const next = cycleResolutionPreset(prev);
+    const handleSetResolutionPreset = useCallback(
+        (next: ResolutionPreset) => {
+            soundFX.playClick();
+            setResolutionPreset(next);
             saveResolutionPreset(next);
-            return next;
-        });
-    }, []);
+            notify({
+                id: 'settings-saved',
+                kind: 'success',
+                title: m.toast_settings_saved_title(),
+                description: m.toast_settings_saved_description(),
+            });
+        },
+        [notify],
+    );
 
     const [options, setOptions] = useState<GameOptionsConfig>(() => {
         try {
@@ -713,23 +721,6 @@ export default function App() {
 
                         {gameState === 'TITLE_MENU' && (
                             <>
-                                <GameButton
-                                    type="button"
-                                    onClick={handleCycleResolutionPreset}
-                                    title={m.toolbar_resolution_title()}
-                                    className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none font-mono-tabular ${
-                                        resolutionPreset === '4k' || resolutionPreset === '2k'
-                                            ? 'text-emerald-300 bg-emerald-950/50 border-emerald-600/70 hover:bg-emerald-900/60'
-                                            : 'text-sky-300 bg-stone-900 border-stone-700 hover:bg-stone-800'
-                                    }`}>
-                                    <Monitor className="w-3.5 h-3.5" />
-                                    <span>
-                                        {resolutionPreset === 'auto'
-                                            ? m.toolbar_resolution_auto()
-                                            : m.toolbar_resolution_preset({ preset: resolutionPreset.toUpperCase() })}
-                                    </span>
-                                </GameButton>
-
                                 <GameButton
                                     onClick={() => {
                                         soundFX.playClick();
@@ -1608,9 +1599,29 @@ export default function App() {
                                     </div>
                                     <p className="text-xs italic text-stone-600 pl-1">{m.minimap_hint()}</p>
                                 </div>
+                            </div>
+                        )}
 
-                                {/* 8. Render Resolution (Home, Lobby & Battle; locked once in-game) */}
-                                <div className="space-y-1.5">
+                        {/* ===============================================================
+                SUBVIEW: RESOLUTION (Standalone Render Resolution Panel)
+                =============================================================== */}
+                        {lobbySubView === 'RESOLUTION' && (
+                            <div className="relative z-10 max-w-220 w-full mx-auto bg-white/95 rounded-2xl border-2 border-stone-300 shadow-xl p-5 space-y-4 my-1">
+                                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3">
+                                    <div className="flex items-center gap-2.5">
+                                        <Monitor className="w-5 h-5 text-red-600 shrink-0" />
+                                        <div>
+                                            <h2 className="text-xl font-black text-stone-900">
+                                                {m.resolution_title()}
+                                            </h2>
+                                            <p className="text-xs text-stone-600 mt-0.5">
+                                                {m.resolution_description()}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-3">
                                     <div className="flex flex-wrap items-center gap-3">
                                         <span className="w-40 text-base sm:text-lg font-extrabold text-stone-900">
                                             {m.options_resolution()}:
@@ -1627,7 +1638,7 @@ export default function App() {
                                                         key={preset}
                                                         type="button"
                                                         onClick={() => handleSetResolutionPreset(preset)}
-                                                        className={`px-5 py-1.5 rounded-full text-xs sm:text-sm font-black tracking-wide border-2 transition-all select-none font-mono-tabular ${
+                                                        className={`px-5 py-2 rounded-full text-xs sm:text-sm font-black tracking-wide border-2 transition-all cursor-pointer select-none font-mono-tabular ${
                                                             active
                                                                 ? 'bg-[#f4a2a2] border-red-400 text-stone-950 shadow-inner'
                                                                 : 'bg-white border-stone-200 text-stone-800 hover:border-stone-400'
@@ -1638,7 +1649,54 @@ export default function App() {
                                             })}
                                         </div>
                                     </div>
-                                    <p className="text-xs italic text-stone-600 pl-1">{m.options_resolution_hint()}</p>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        {RESOLUTION_PRESETS.map((preset) => {
+                                            const active = resolutionPreset === preset;
+                                            const computed = computeRenderResolution(
+                                                preset,
+                                                estimateBattleViewportCssWidth(),
+                                            );
+                                            const label =
+                                                preset === 'auto' ? m.options_resolution_auto() : preset.toUpperCase();
+                                            const description =
+                                                preset === 'auto'
+                                                    ? m.resolution_preset_auto_desc()
+                                                    : preset === '1080p'
+                                                      ? m.resolution_preset_1080p_desc()
+                                                      : preset === '2k'
+                                                        ? m.resolution_preset_2k_desc()
+                                                        : m.resolution_preset_4k_desc();
+                                            return (
+                                                <GameButton
+                                                    type="button"
+                                                    key={preset}
+                                                    onClick={() => handleSetResolutionPreset(preset)}
+                                                    className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer select-none ${
+                                                        active
+                                                            ? 'bg-red-50/90 border-red-400 shadow-sm'
+                                                            : 'bg-stone-50 border-stone-200 hover:border-stone-300'
+                                                    }`}>
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <span className="text-sm font-black text-stone-900 font-mono-tabular">
+                                                            {label}
+                                                        </span>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="text-xs font-bold text-red-600 font-mono-tabular">
+                                                                {computed.physicalWidth} × {computed.physicalHeight}
+                                                            </span>
+                                                            {active && (
+                                                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-red-600 text-white">
+                                                                    ACTIVE
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                    <p className="text-[11px] text-stone-600 mt-1.5">{description}</p>
+                                                </GameButton>
+                                            );
+                                        })}
+                                    </div>
                                 </div>
                             </div>
                         )}
@@ -2072,6 +2130,20 @@ export default function App() {
                                     className="inline-flex items-center gap-2 px-7 py-2.5 rounded-full border-2 shadow-md text-sm font-black tracking-wide bg-white border-stone-300 text-stone-900 hover:border-stone-500 transition-all select-none">
                                     <Settings className="w-4 h-4" />
                                     <span>{m.options_menu()}</span>
+                                </GameButton>
+                            )}
+
+                            {lobbySubView !== 'RESOLUTION' && (
+                                <GameButton
+                                    type="button"
+                                    onClick={() => {
+                                        soundFX.playClick();
+                                        setLobbySubView('RESOLUTION');
+                                        setListeningBind(null);
+                                    }}
+                                    className="inline-flex items-center gap-2 px-7 py-2.5 rounded-full border-2 shadow-md text-sm font-black tracking-wide bg-white border-stone-300 text-stone-900 hover:border-stone-500 transition-all select-none">
+                                    <Monitor className="w-4 h-4" />
+                                    <span>{m.resolution_menu()}</span>
                                 </GameButton>
                             )}
 
