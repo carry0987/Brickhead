@@ -89,6 +89,7 @@
   "loading_models": "Models (3D)",
   "loading_effects": "Effects (SVG)",
   "loading_map": "Map & pathfinding",
+  "loading_gpu_preparing": "Preparing arena graphics…",
   "battle_assets_ready": "All resources preloaded",
   "ai_partner": "AI partner",
   "weapon_infinite": "Infinite",

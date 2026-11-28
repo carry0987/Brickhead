@@ -1,5 +1,5 @@
 import type { FC } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { loadMatchBBModels } from '@/data/bbmodelCatalog';
 import { COMBO_MILESTONES } from '@/data/comboMilestones';
 import { CANVAS_HEIGHT, CANVAS_WIDTH, loadRoomById, ROOMS } from '@/data/gameCatalog';
@@ -22,7 +22,8 @@ import {
 } from '@/engine/pathfinding/flowFieldPathfinding';
 import { createPlayerEntity } from '@/engine/player/createPlayerEntity';
 import { findRevivingAlly } from '@/engine/player/reviveProximity';
-import { PixiBattleRenderer } from '@/engine/rendering/pixi/pixiBattleRenderer';
+import { estimateBattleViewportCssWidth, pixiBattleManager } from '@/engine/rendering/pixi/pixiBattleManager';
+import type { PixiBattleRenderer } from '@/engine/rendering/pixi/pixiBattleRenderer';
 import { computeRenderResolution, type ResolutionPreset } from '@/engine/rendering/renderResolution';
 import { PLACEABLE_GRID_TUNING, PLACEABLE_SPECS } from '@/engine/tuning/placeableTuning';
 import {
@@ -54,7 +55,7 @@ import { renderBattleMinimaps } from '@/utils/minimapRenderer';
 import { soundFX } from '@/utils/sound';
 import { statsStorage, weaponStateStorage } from '@/utils/statsStorage';
 import { preloadAllSvgEffectsWithProgress, preloadExplosionSprites } from '@/utils/svgEffectRenderer';
-import { BattlePresentation } from './battle/BattlePresentation';
+import { BattlePresentation, type ViewportVeilPhase } from './battle/BattlePresentation';
 import { useGameToast } from './ui/GameToastProvider';
 
 interface BrickBattleCanvasProps {
@@ -185,6 +186,15 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
         CANVAS_HEIGHT / Math.max(240, roomBounds.h),
     );
 
+    const [viewportVeilPhase, setViewportVeilPhase] = useState<ViewportVeilPhase>(() => {
+        const existing = pixiBattleManager.getReadyRenderer();
+        if (!existing) return 'WARMING';
+        const estRes = computeRenderResolution(resolutionPreset, estimateBattleViewportCssWidth());
+        return existing.hasWarmRoom(room, worldW, worldH, estRes.bakeScale) ? 'READY' : 'WARMING';
+    });
+    const viewportVeilPhaseRef = useRef<ViewportVeilPhase>(viewportVeilPhase);
+    viewportVeilPhaseRef.current = viewportVeilPhase;
+
     const diffMult =
         effectiveDifficulty === 'NIGHTMARE'
             ? 1.5
@@ -285,93 +295,27 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
     const latestRoomInfoRef = useRef({ room, worldW, worldH, roomBounds });
     latestRoomInfoRef.current = { room, worldW, worldH, roomBounds };
 
+    const latestRenderMetaRef = useRef({
+        activeCameraZoom,
+        gameMode,
+        isSplitSwapped,
+        deathmatchFragsGoal,
+        minimapEnabled,
+    });
+    latestRenderMetaRef.current = {
+        activeCameraZoom,
+        gameMode,
+        isSplitSwapped,
+        deathmatchFragsGoal,
+        minimapEnabled,
+    };
+
     const syncPixiResolution = useCallback((preset: ResolutionPreset) => {
         const host = viewportHostRef.current;
         const cssWidth = host?.getBoundingClientRect().width || CANVAS_WIDTH;
         const computed = computeRenderResolution(preset, cssWidth);
         pixiRendererRef.current?.setResolution(computed);
     }, []);
-
-    // Initialize PixiJS v8 (WebGPU preferred, WebGL2 automatic fallback) on mount.
-    useEffect(() => {
-        const host = viewportHostRef.current;
-        if (!host) return;
-
-        let cancelled = false;
-        let mountedCanvas: HTMLCanvasElement | null = null;
-        let createdPixi: PixiBattleRenderer | null = null;
-
-        const bootRenderer = async () => {
-            const hostWidth = host.getBoundingClientRect().width || CANVAS_WIDTH;
-            const initialRes = computeRenderResolution(resolutionPresetRef.current, hostWidth);
-
-            const gpuCanvas = document.createElement('canvas');
-            gpuCanvas.width = CANVAS_WIDTH;
-            gpuCanvas.height = CANVAS_HEIGHT;
-            gpuCanvas.className = 'w-full h-auto max-h-[calc(100dvh-11rem)] object-contain select-none block';
-
-            try {
-                const pixi = await PixiBattleRenderer.create(gpuCanvas, initialRes);
-                if (cancelled) {
-                    pixi.destroy();
-                    return;
-                }
-                createdPixi = pixi;
-                mountedCanvas = gpuCanvas;
-                host.replaceChildren(gpuCanvas);
-                canvasRef.current = gpuCanvas;
-                pixiRendererRef.current = pixi;
-
-                const { room: curRoom, worldW: curW, worldH: curH, roomBounds: curBounds } = latestRoomInfoRef.current;
-                pixi.initRoomFloor(curRoom, curW, curH, curBounds);
-                setFloorDecalSink((event) => {
-                    pixi.enqueueFloorDecal(event);
-                });
-            } catch (err) {
-                if (!cancelled) {
-                    console.error('[PixiBattleRenderer] Failed to initialize WebGPU/WebGL2 renderer:', err);
-                }
-            }
-        };
-
-        void bootRenderer();
-
-        const resizeObserver =
-            typeof ResizeObserver !== 'undefined'
-                ? new ResizeObserver(() => {
-                      if (resolutionPresetRef.current === 'auto') {
-                          syncPixiResolution('auto');
-                      }
-                  })
-                : null;
-        resizeObserver?.observe(host);
-
-        const handleDprChange = () => {
-            if (resolutionPresetRef.current === 'auto') {
-                syncPixiResolution('auto');
-            }
-        };
-        window.addEventListener('resize', handleDprChange);
-
-        return () => {
-            cancelled = true;
-            resizeObserver?.disconnect();
-            window.removeEventListener('resize', handleDprChange);
-            setFloorDecalSink(null);
-            if (createdPixi) {
-                createdPixi.destroy();
-                if (pixiRendererRef.current === createdPixi) {
-                    pixiRendererRef.current = null;
-                }
-            }
-            if (mountedCanvas && mountedCanvas.parentElement === host) {
-                host.removeChild(mountedCanvas);
-            }
-            if (canvasRef.current === mountedCanvas) {
-                canvasRef.current = null;
-            }
-        };
-    }, [syncPixiResolution]);
 
     const createPlayer = useCallback(
         (
@@ -648,13 +592,177 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
         worldW,
     ]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         initNewGame();
         return () => {
             bootRunIdRef.current += 1;
             soundFX.stopAllGameplaySounds();
         };
     }, [initNewGame]);
+
+    // Attach persistent PixiJS v8 renderer (pre-warmed in lobby) and render Frame 1 before revealing viewport.
+    useLayoutEffect(() => {
+        const host = viewportHostRef.current;
+        if (!host) return;
+
+        pixiBattleManager.cancelPendingPrewarm();
+
+        let cancelled = false;
+        let mountedCanvas: HTMLCanvasElement | null = null;
+        let attachedPixi: PixiBattleRenderer | null = null;
+        let warmFrameId: number | null = null;
+        let fadeTimerId: number | null = null;
+
+        const presentFirstFrame = (pixi: PixiBattleRenderer) => {
+            const st = engineRef.current;
+            const { room: curRoom, worldW: curW, worldH: curH, roomBounds: curBounds } = latestRoomInfoRef.current;
+            const meta = latestRenderMetaRef.current;
+            const readyNow = performance.now();
+
+            st.lastTickTime = readyNow;
+            st.lastSpawnTime = readyNow;
+            st.lastRedBoxTime = readyNow;
+            if (st.waveBanner) {
+                st.waveBanner = { ...st.waveBanner, createdAt: readyNow };
+            }
+
+            pixi.renderFrame({
+                st,
+                room: curRoom,
+                worldW: curW,
+                worldH: curH,
+                activeCameraZoom: meta.activeCameraZoom,
+                gameMode: meta.gameMode,
+                isSplitSwapped: meta.isSplitSwapped,
+                deathmatchFragsGoal: meta.deathmatchFragsGoal,
+                getCharacterName: (characterId) => getCharacterDisplay(characterId).name,
+                getWeaponName: getWeaponDisplay,
+                now: readyNow,
+            });
+
+            if (meta.minimapEnabled) {
+                renderBattleMinimaps(
+                    st,
+                    curRoom,
+                    curBounds,
+                    curW,
+                    curH,
+                    meta.activeCameraZoom,
+                    meta.gameMode,
+                    meta.isSplitSwapped,
+                    leftMinimapCanvasRef.current,
+                    rightMinimapCanvasRef.current,
+                    resolutionPresetRef.current,
+                );
+            }
+        };
+
+        const mountRenderer = (pixi: PixiBattleRenderer) => {
+            attachedPixi = pixi;
+            mountedCanvas = pixi.canvas;
+            host.replaceChildren(pixi.canvas);
+            canvasRef.current = pixi.canvas;
+            pixiRendererRef.current = pixi;
+            setFloorDecalSink((event) => {
+                pixi.enqueueFloorDecal(event);
+            });
+        };
+
+        const hostWidth = host.getBoundingClientRect().width || estimateBattleViewportCssWidth();
+        const initialRes = computeRenderResolution(resolutionPresetRef.current, hostWidth);
+        const { room: curRoom, worldW: curW, worldH: curH, roomBounds: curBounds } = latestRoomInfoRef.current;
+        const readyPixi = pixiBattleManager.getReadyRenderer();
+
+        if (readyPixi?.hasWarmRoom(curRoom, curW, curH, initialRes.bakeScale)) {
+            // Fast path: persistent renderer and full-resolution room textures are already in GPU VRAM.
+            readyPixi.setResolution(initialRes);
+            readyPixi.initRoomFloor(curRoom, curW, curH, curBounds);
+            mountRenderer(readyPixi);
+            presentFirstFrame(readyPixi);
+            viewportVeilPhaseRef.current = 'READY';
+            setViewportVeilPhase('READY');
+        } else {
+            // Fallback path: hold the minimal veil while booting/baking full-resolution room assets and painting Frame 1.
+            viewportVeilPhaseRef.current = 'WARMING';
+            setViewportVeilPhase('WARMING');
+
+            const bootAndWarm = async () => {
+                try {
+                    const pixi = await pixiBattleManager.acquire(initialRes);
+                    if (cancelled) return;
+
+                    const latest = latestRoomInfoRef.current;
+                    pixi.warmUpRoom(latest.room, latest.worldW, latest.worldH, latest.roomBounds, initialRes);
+                    if (cancelled) return;
+
+                    mountRenderer(pixi);
+                    presentFirstFrame(pixi);
+
+                    viewportVeilPhaseRef.current = 'FADING_OUT';
+                    setViewportVeilPhase('FADING_OUT');
+                    fadeTimerId = window.setTimeout(() => {
+                        if (cancelled) return;
+                        viewportVeilPhaseRef.current = 'READY';
+                        setViewportVeilPhase('READY');
+                    }, 200);
+                } catch (err) {
+                    if (!cancelled) {
+                        console.error('[PixiBattleRenderer] Failed to initialize WebGPU/WebGL2 renderer:', err);
+                        viewportVeilPhaseRef.current = 'READY';
+                        setViewportVeilPhase('READY');
+                    }
+                }
+            };
+
+            // Yield one animation frame so the browser paints the minimal veil before any heavy 4K CPU bake.
+            warmFrameId = requestAnimationFrame(() => {
+                warmFrameId = null;
+                if (!cancelled) {
+                    void bootAndWarm();
+                }
+            });
+        }
+
+        const resizeObserver =
+            typeof ResizeObserver !== 'undefined'
+                ? new ResizeObserver(() => {
+                      if (resolutionPresetRef.current === 'auto') {
+                          syncPixiResolution('auto');
+                      }
+                  })
+                : null;
+        resizeObserver?.observe(host);
+
+        const handleDprChange = () => {
+            if (resolutionPresetRef.current === 'auto') {
+                syncPixiResolution('auto');
+            }
+        };
+        window.addEventListener('resize', handleDprChange);
+
+        return () => {
+            cancelled = true;
+            if (warmFrameId !== null) {
+                cancelAnimationFrame(warmFrameId);
+            }
+            if (fadeTimerId !== null) {
+                window.clearTimeout(fadeTimerId);
+            }
+            resizeObserver?.disconnect();
+            window.removeEventListener('resize', handleDprChange);
+            setFloorDecalSink(null);
+            // Detach canvas without destroying the persistent renderer so re-entering battle is instantaneous.
+            if (attachedPixi && pixiRendererRef.current === attachedPixi) {
+                pixiRendererRef.current = null;
+            }
+            if (mountedCanvas && mountedCanvas.parentElement === host) {
+                host.removeChild(mountedCanvas);
+            }
+            if (canvasRef.current === mountedCanvas) {
+                canvasRef.current = null;
+            }
+        };
+    }, [syncPixiResolution]);
 
     useEffect(() => {
         if (gameState !== 'PLAYING') {
@@ -756,7 +864,7 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
                 e.preventDefault();
             }
 
-            if (isMapViewerOpen || loadingPhaseRef.current !== 'READY') {
+            if (isMapViewerOpen || loadingPhaseRef.current !== 'READY' || viewportVeilPhaseRef.current === 'WARMING') {
                 return;
             }
 
@@ -879,6 +987,7 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
             const pauseRequested =
                 pausePressed &&
                 loadingPhaseRef.current === 'READY' &&
+                viewportVeilPhaseRef.current !== 'WARMING' &&
                 !isMapViewerOpen &&
                 (gameState === 'PLAYING' || gameState === 'PAUSED');
             if (pauseRequested) {
@@ -902,6 +1011,7 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
                 gameState === 'PLAYING' &&
                 !pauseRequested &&
                 loadingPhaseRef.current !== 'LOADING' &&
+                viewportVeilPhaseRef.current !== 'WARMING' &&
                 !isComboModalOpen &&
                 !isMapViewerOpen
             ) {
@@ -1676,6 +1786,7 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
             hud={hud}
             useMouseAim={useMouseAim}
             loadingPhase={loadingPhase}
+            viewportVeilPhase={viewportVeilPhase}
             loadingProgress={loadingProgress}
             loadingAssetsInfo={loadingAssetsInfo}
             roomName={roomDisplay.name}
@@ -1693,15 +1804,16 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
             rightMinimapCanvasRef={rightMinimapCanvasRef}
             engineRef={engineRef}
             loadingPhaseRef={loadingPhaseRef}
+            viewportVeilPhaseRef={viewportVeilPhaseRef}
             isFullscreen={isFullscreen}
             onToggleMouseAim={() => setUseMouseAim((previous) => !previous)}
             onToggleFullscreen={handleToggleFullscreen}
             onToggleDebugPathfinding={handleToggleDebugPathfinding}
             onOpenComboModal={() => {
-                if (loadingPhase === 'READY') onOpenComboModal();
+                if (loadingPhase === 'READY' && viewportVeilPhase !== 'WARMING') onOpenComboModal();
             }}
             onTogglePause={() => {
-                if (loadingPhase === 'READY') {
+                if (loadingPhase === 'READY' && viewportVeilPhase !== 'WARMING') {
                     onGameStateChange(gameState === 'PAUSED' ? 'PLAYING' : 'PAUSED');
                 }
             }}

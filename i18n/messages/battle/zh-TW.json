@@ -89,6 +89,7 @@
   "loading_models": "模型（3D）",
   "loading_effects": "特效（SVG）",
   "loading_map": "地圖與尋路",
+  "loading_gpu_preparing": "正在準備戰場畫面…",
   "battle_assets_ready": "資源已全數預載完成",
   "ai_partner": "AI 搭檔",
   "weapon_infinite": "無限",

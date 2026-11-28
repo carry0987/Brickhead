@@ -31,6 +31,7 @@ import { useGameToast } from './components/ui/GameToastProvider';
 import { LanguageMenu } from './components/ui/LanguageMenu';
 import { ALL_BBMODEL_IDS, loadStandaloneBBModelAssets } from './data/bbmodelCatalog';
 import { CHARACTERS, loadAllRooms, loadMapsIndex, ROOMS, subscribeRooms } from './data/gameCatalog';
+import { pixiBattleManager } from './engine/rendering/pixi/pixiBattleManager';
 import {
     cycleResolutionPreset,
     loadSavedResolutionPreset,
@@ -369,6 +370,51 @@ export default function App() {
         return subscribeRooms(() => setRoomsTick((t) => t + 1));
     }, []);
 
+    const activeLobbyRoom = ROOMS.find((r) => r.id === roomId) || ROOMS[0];
+    const activeLobbyRoomLoaded = Boolean(activeLobbyRoom?.isLoaded);
+
+    // Background GPU pre-warm while browsing Home/Lobby so entering a 2K/4K battle renders frame 1 instantly.
+    useEffect(() => {
+        if (
+            gameState !== 'TITLE_MENU' ||
+            menuStep === 'STARTUP_LOADING' ||
+            !activeLobbyRoomLoaded ||
+            !activeLobbyRoom
+        ) {
+            return;
+        }
+
+        let cancelled = false;
+        let idleHandle: number | null = null;
+        const win = window as Window & {
+            requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+            cancelIdleCallback?: (id: number) => void;
+        };
+
+        const runPrewarm = () => {
+            if (cancelled) return;
+            void pixiBattleManager.prewarmForRoom(activeLobbyRoom, resolutionPreset);
+        };
+
+        // Debounce rapid room/resolution cycling in the lobby, then bake during browser idle time.
+        const debounceTimer = window.setTimeout(() => {
+            if (cancelled) return;
+            if (typeof win.requestIdleCallback === 'function') {
+                idleHandle = win.requestIdleCallback(runPrewarm, { timeout: 300 });
+            } else {
+                runPrewarm();
+            }
+        }, 150);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(debounceTimer);
+            if (idleHandle !== null && typeof win.cancelIdleCallback === 'function') {
+                win.cancelIdleCallback(idleHandle);
+            }
+        };
+    }, [activeLobbyRoom, activeLobbyRoomLoaded, gameState, menuStep, resolutionPreset]);
+
     useEffect(() => {
         setPersonalStats({ ...statsStorage.getStats() });
         return statsStorage.subscribe(() => {
@@ -581,6 +627,7 @@ export default function App() {
     };
 
     const handleStartGame = () => {
+        pixiBattleManager.cancelPendingPrewarm();
         setIsComboModalOpen(false);
         setGameState('PLAYING');
         window.scrollTo({ top: 0, behavior: 'smooth' });

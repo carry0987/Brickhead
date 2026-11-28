@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import { BBMODEL_CATALOG, type CompiledBBModel } from '../src/data/bbmodelCatalog';
+import {
+    estimateBattleViewportCssWidth,
+    type PersistentBattleRenderer,
+    PixiBattleManager,
+} from '../src/engine/rendering/pixi/pixiBattleManager';
 import { buildRailgunBeamSegmentGeometry } from '../src/engine/rendering/railgunBeamStyle';
 import {
+    type ComputedRenderResolution,
     computePreviewScale,
     computeRenderResolution,
     cycleResolutionPreset,
@@ -9,6 +15,7 @@ import {
     saveResolutionPreset,
     subscribeResolutionPreset,
 } from '../src/engine/rendering/renderResolution';
+import type { RoomSpec } from '../src/types/game';
 import { computeMinimapDimensions } from '../src/utils/minimapRenderer';
 import { emitSkeletalBBModelQuads } from '../src/utils/rendering/isoModelRenderer';
 
@@ -159,5 +166,122 @@ describe('buildRailgunBeamSegmentGeometry', () => {
 
         // Multiple acceleration coil rings are distributed across the 300px trajectory
         expect(segA.rings.length + segB.rings.length).toBeGreaterThanOrEqual(4);
+    });
+});
+
+function createMockPersistentRenderer(canvas: HTMLCanvasElement, initialRes: ComputedRenderResolution) {
+    let destroyed = false;
+    let activeRes = initialRes;
+    const warmCalls: Array<{ roomId: string; bakeScale: number }> = [];
+
+    const mock: PersistentBattleRenderer & {
+        getActiveRes: () => ComputedRenderResolution;
+        warmCalls: typeof warmCalls;
+    } = {
+        canvas,
+        warmCalls,
+        getActiveRes: () => activeRes,
+        isDestroyed: () => destroyed,
+        setResolution: (next) => {
+            activeRes = next;
+        },
+        hasWarmRoom: (_room, _w, _h, targetBakeScale) => !destroyed && activeRes.bakeScale === targetBakeScale,
+        warmUpRoom: (room, _w, _h, _bounds, res) => {
+            activeRes = res;
+            warmCalls.push({ roomId: room.id, bakeScale: res.bakeScale });
+        },
+        destroy: () => {
+            destroyed = true;
+        },
+    };
+    return mock;
+}
+
+const MOCK_LOADED_ROOM: RoomSpec = {
+    id: 'room_01',
+    floorColor: '#ebdcc7',
+    patchColor: '#d8cccc',
+    gridLineColor: '#d4c5b2',
+    wallTopColor: '#ffffff',
+    wallSideColor: '#888888',
+    wallBevelColor: '#b2b2b2',
+    worldWidth: 721,
+    worldHeight: 801,
+    bounds: { x: 16, y: 103.3, w: 704, h: 544 },
+    obstacles: [],
+    spawnNodes: [],
+    isLoaded: true,
+};
+
+describe('PixiBattleManager', () => {
+    test('deduplicates concurrent acquire calls, persists renderer, and recovers after webglcontextlost', async () => {
+        let createCount = 0;
+        let resolveBoot!: () => void;
+        const bootGate = new Promise<void>((resolve) => {
+            resolveBoot = resolve;
+        });
+
+        const manager = new PixiBattleManager(async (canvas, initialRes) => {
+            createCount += 1;
+            if (createCount === 1) {
+                await bootGate;
+            }
+            return createMockPersistentRenderer(canvas, initialRes);
+        });
+
+        const res2k = computeRenderResolution('2k', 900, 1);
+        const res4k = computeRenderResolution('4k', 900, 1);
+
+        const p1 = manager.acquire(res2k);
+        const p2 = manager.acquire(res4k);
+        resolveBoot();
+
+        const [r1, r2] = await Promise.all([p1, p2]);
+        expect(createCount).toBe(1);
+        expect(r1).toBe(r2);
+        expect(manager.getReadyRenderer()).toBe(r1);
+        expect(r1.getActiveRes().preset).toBe('4k');
+
+        // Simulate WebGL context loss: persistent instance is invalidated and next acquire boots a fresh one
+        r1.canvas.dispatchEvent(new Event('webglcontextlost'));
+        expect(r1.isDestroyed()).toBe(true);
+        expect(manager.getReadyRenderer()).toBeNull();
+
+        const r3 = await manager.acquire(res4k);
+        expect(createCount).toBe(2);
+        expect(r3).not.toBe(r1);
+        expect(r3.isDestroyed()).toBe(false);
+
+        manager.dispose();
+        expect(r3.isDestroyed()).toBe(true);
+    });
+
+    test('cancels stale lobby pre-warm when a battle takes priority', async () => {
+        let releaseBoot!: () => void;
+        const bootGate = new Promise<void>((resolve) => {
+            releaseBoot = resolve;
+        });
+
+        const manager = new PixiBattleManager(async (canvas, initialRes) => {
+            await bootGate;
+            return createMockPersistentRenderer(canvas, initialRes);
+        });
+
+        const prewarmPromise = manager.prewarmForRoom(MOCK_LOADED_ROOM, '4k');
+        // User clicks Play before background pre-warm finishes booting
+        manager.cancelPendingPrewarm();
+        releaseBoot();
+        await prewarmPromise;
+
+        const ready = manager.getReadyRenderer();
+        expect(ready).not.toBeNull();
+        expect(ready?.warmCalls).toEqual([]);
+
+        // Running pre-warm without cancellation warms the room at full 4K bakeScale (4)
+        await manager.prewarmForRoom(MOCK_LOADED_ROOM, '4k');
+        expect(ready?.warmCalls).toEqual([{ roomId: 'room_01', bakeScale: 4 }]);
+        expect(estimateBattleViewportCssWidth(1440)).toBeGreaterThanOrEqual(640);
+
+        manager.dispose();
     });
 });

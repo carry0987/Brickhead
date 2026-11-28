@@ -28,28 +28,61 @@ export class PixiFloorLayer {
     private spritePool: Sprite[] = [];
     private pendingDecals: FloorDecalStampEvent[] = [];
     private roomKey: string = '';
+    private bakedBaseKey: string = '';
     private floorScale: number = 1;
     private worldW: number = 0;
     private worldH: number = 0;
     private needsBaseClear: boolean = false;
+    private needsQuickBlitReset: boolean = false;
+    private hasStampedDecals: boolean = false;
     private pendingRoomSpec: { room: RoomSpec; worldW: number; worldH: number; bounds: RoomBounds } | null = null;
 
     getTexture(): Texture | null {
         return this.renderTexture;
     }
 
-    initRoom(room: RoomSpec, worldW: number, worldH: number, bounds: RoomBounds, targetBakeScale: number): void {
+    private computeFloorKey(
+        room: RoomSpec,
+        worldW: number,
+        worldH: number,
+        targetBakeScale: number,
+    ): {
+        floorScale: number;
+        key: string;
+    } {
         const maxDim = Math.max(worldW, worldH, 1);
-        const nextScale = Math.min(Math.max(1, targetBakeScale), Math.max(1, Math.floor(4096 / maxDim)));
-        const nextKey = `${room.id}_${worldW}x${worldH}_${nextScale}`;
+        const floorScale = Math.min(Math.max(1, targetBakeScale), Math.max(1, Math.floor(4096 / maxDim)));
+        const key = `${room.id}_${worldW}x${worldH}_${floorScale}_${room.isLoaded ? 1 : 0}_${room.obstacles.length}`;
+        return { floorScale, key };
+    }
+
+    hasBaseForRoom(room: RoomSpec, worldW: number, worldH: number, targetBakeScale: number): boolean {
+        if (!this.renderTexture || !this.baseTexture) return false;
+        const { key } = this.computeFloorKey(room, worldW, worldH, targetBakeScale);
+        return this.bakedBaseKey === key;
+    }
+
+    initRoom(room: RoomSpec, worldW: number, worldH: number, bounds: RoomBounds, targetBakeScale: number): void {
+        const { floorScale: nextScale, key: nextKey } = this.computeFloorKey(room, worldW, worldH, targetBakeScale);
 
         this.worldW = worldW;
         this.worldH = worldH;
         this.floorScale = nextScale;
         this.roomKey = nextKey;
         this.pendingDecals.length = 0;
+
+        // If the exact room + full-resolution base texture is already resident in VRAM,
+        // avoid re-baking the CPU canvas or reallocating the GPU RenderTexture.
+        if (this.bakedBaseKey === nextKey && this.renderTexture && this.baseTexture && this.baseSprite) {
+            this.pendingRoomSpec = null;
+            this.needsBaseClear = false;
+            this.needsQuickBlitReset = this.hasStampedDecals;
+            return;
+        }
+
         this.pendingRoomSpec = { room, worldW, worldH, bounds };
         this.needsBaseClear = true;
+        this.needsQuickBlitReset = false;
     }
 
     enqueueDecal(event: FloorDecalStampEvent): void {
@@ -78,13 +111,24 @@ export class PixiFloorLayer {
      * Ensures the GPU floor RenderTexture is initialized and stamps all queued blood/scorch decals in one pass.
      */
     flush(renderer: Renderer, textures: PixiTextureCache): Texture | null {
-        if (this.needsBaseClear && this.pendingRoomSpec) {
+        if (this.needsQuickBlitReset && this.renderTexture && this.baseSprite) {
+            this.needsQuickBlitReset = false;
+            this.hasStampedDecals = false;
+            renderer.render({
+                container: this.baseSprite,
+                target: this.renderTexture,
+                clear: true,
+            });
+        } else if (this.needsBaseClear && this.pendingRoomSpec) {
             const { room, worldW, worldH, bounds } = this.pendingRoomSpec;
             this.needsBaseClear = false;
+            this.needsQuickBlitReset = false;
             this.pendingRoomSpec = null;
 
             if (this.renderTexture) {
-                this.renderTexture.destroy(true);
+                this.renderTexture.source.unload();
+                this.renderTexture.destroy(false);
+                this.renderTexture = null;
             }
             this.renderTexture = RenderTexture.create({
                 width: worldW,
@@ -114,18 +158,18 @@ export class PixiFloorLayer {
                     bctx.fillRect(0, 0, worldW, worldH);
                     drawSwfFloorStain(bctx, effectiveBounds, room.patchColor || '#d8cccc', room.stainTransforms);
 
-                    if (!this.baseTexture) {
-                        const baseSource = new CanvasSource({
-                            resource: this.baseCanvas,
-                            resolution: this.floorScale,
-                            scaleMode: 'linear',
-                            autoGenerateMipmaps: false,
-                        });
-                        this.baseTexture = new Texture({ source: baseSource });
-                    } else {
-                        this.baseTexture.source.resolution = this.floorScale;
-                        this.baseTexture.source.update();
+                    if (this.baseTexture) {
+                        this.baseTexture.source.unload();
+                        this.baseTexture.destroy(false);
+                        this.baseTexture = null;
                     }
+                    const baseSource = new CanvasSource({
+                        resource: this.baseCanvas,
+                        resolution: this.floorScale,
+                        scaleMode: 'linear',
+                        autoGenerateMipmaps: false,
+                    });
+                    this.baseTexture = new Texture({ source: baseSource });
 
                     if (!this.baseSprite) {
                         this.baseSprite = new Sprite(this.baseTexture);
@@ -141,6 +185,8 @@ export class PixiFloorLayer {
                         target: this.renderTexture,
                         clear: true,
                     });
+                    this.bakedBaseKey = this.roomKey;
+                    this.hasStampedDecals = false;
                 }
             }
         }
@@ -218,6 +264,7 @@ export class PixiFloorLayer {
                 clear: false,
             });
             this.stampContainer.removeChildren();
+            this.hasStampedDecals = true;
         }
 
         return this.renderTexture;
@@ -234,6 +281,10 @@ export class PixiFloorLayer {
     destroy(): void {
         this.pendingDecals.length = 0;
         this.pendingRoomSpec = null;
+        this.bakedBaseKey = '';
+        this.hasStampedDecals = false;
+        this.needsBaseClear = false;
+        this.needsQuickBlitReset = false;
         this.stampContainer.destroy({ children: false });
         for (const sp of this.spritePool) {
             sp.destroy();
@@ -244,12 +295,18 @@ export class PixiFloorLayer {
             this.baseSprite = null;
         }
         if (this.baseTexture) {
-            this.baseTexture.destroy(true);
+            this.baseTexture.source.unload();
+            this.baseTexture.destroy(false);
             this.baseTexture = null;
         }
-        this.baseCanvas = null;
+        if (this.baseCanvas) {
+            this.baseCanvas.width = 0;
+            this.baseCanvas.height = 0;
+            this.baseCanvas = null;
+        }
         if (this.renderTexture) {
-            this.renderTexture.destroy(true);
+            this.renderTexture.source.unload();
+            this.renderTexture.destroy(false);
             this.renderTexture = null;
         }
     }

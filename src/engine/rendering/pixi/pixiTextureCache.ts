@@ -22,11 +22,17 @@ export interface BakedObstacleEntry {
     texture: Texture;
 }
 
+export interface BakedPerimeterStrip {
+    x: number;
+    y: number;
+    texture: Texture;
+}
+
 export interface BakedRoomAssets {
     roomKey: string;
     bakeScale: number;
     shadowTexture: Texture;
-    topPerimeterTexture: Texture | null;
+    topPerimeterStrips: BakedPerimeterStrip[];
     bottomPerimeterTexture: Texture | null;
     obstacles: BakedObstacleEntry[];
 }
@@ -41,17 +47,30 @@ export interface BakedSpriteTexture {
 
 const DEFAULT_EQUIPMENT_ANGLE = -0.14;
 
+function disposeBakedTexture(tex: Texture): void {
+    const src = tex.source;
+    // Unload GPU VRAM and release backing canvas memory without marking the source destroyed
+    // while PixiJS's WebGPU batch bind-group cache still holds a listener on it.
+    src.unload();
+    const res = src.resource;
+    if (typeof HTMLCanvasElement !== 'undefined' && res instanceof HTMLCanvasElement) {
+        res.width = 0;
+        res.height = 0;
+    }
+    tex.destroy(false);
+}
+
 function releaseTexturesDeferred(textures: Texture[], immediate: boolean): void {
     if (textures.length === 0) return;
     if (immediate || typeof requestAnimationFrame !== 'function') {
         for (const tex of textures) {
-            tex.destroy(true);
+            disposeBakedTexture(tex);
         }
         return;
     }
     requestAnimationFrame(() => {
         for (const tex of textures) {
-            tex.destroy(true);
+            disposeBakedTexture(tex);
         }
     });
 }
@@ -128,8 +147,8 @@ export class PixiTextureCache {
     private destroyRoomAssets(immediate: boolean): void {
         if (!this.roomAssets) return;
         const toRelease: Texture[] = [this.roomAssets.shadowTexture];
-        if (this.roomAssets.topPerimeterTexture) {
-            toRelease.push(this.roomAssets.topPerimeterTexture);
+        for (const strip of this.roomAssets.topPerimeterStrips) {
+            toRelease.push(strip.texture);
         }
         if (this.roomAssets.bottomPerimeterTexture) {
             toRelease.push(this.roomAssets.bottomPerimeterTexture);
@@ -169,12 +188,36 @@ export class PixiTextureCache {
         return tex;
     }
 
+    private buildRoomKey(room: RoomSpec, worldW: number, worldH: number): string {
+        return `${room.id}_${worldW}x${worldH}_${room.isLoaded ? 1 : 0}_${room.obstacles.length}_${room.hasPerimeterWalls ? 1 : 0}`;
+    }
+
+    hasRoomAssets(room: RoomSpec, worldW: number, worldH: number, targetBakeScale: number = this.bakeScale): boolean {
+        if (!this.roomAssets) return false;
+        const roomKey = this.buildRoomKey(room, worldW, worldH);
+        return this.roomAssets.roomKey === roomKey && this.roomAssets.bakeScale === targetBakeScale;
+    }
+
+    /**
+     * Pre-bakes shared lightweight sprites and common placed equipment at the active `bakeScale`
+     * so the first battle frame incurs zero synchronous equipment texture stalls.
+     */
+    warmUpCommonSprites(): void {
+        this.getSoftCircleTexture();
+        this.getEquipmentTexture('barrel', 'default');
+        this.getEquipmentTexture('wall_fallback', 'default');
+        this.getEquipmentTexture('red_box', 'default');
+        this.getEquipmentTexture('mine_full', 'default');
+        this.getEquipmentTexture('mine_body', 'default');
+        this.getEquipmentTexture('charge_pack', 'default');
+    }
+
     /**
      * Bakes all static obstacles, floor shadows, and optional perimeter walls for `room`
      * into GPU textures once per room/resolution change.
      */
     getOrBuildRoomAssets(room: RoomSpec, worldW: number, worldH: number): BakedRoomAssets | null {
-        const roomKey = `${room.id}_${worldW}x${worldH}_${room.obstacles.length}_${room.hasPerimeterWalls ? 1 : 0}`;
+        const roomKey = this.buildRoomKey(room, worldW, worldH);
         if (this.roomAssets && this.roomAssets.roomKey === roomKey && this.roomAssets.bakeScale === this.bakeScale) {
             return this.roomAssets;
         }
@@ -194,16 +237,21 @@ export class PixiTextureCache {
         }
         const shadowTexture = createCanvasTexture(shadowBuf.canvas, roomLayerScale, false);
 
-        // 2. Optional outer perimeter 3D walls (top/left/right and bottom)
-        let topPerimeterTexture: Texture | null = null;
+        // 2. Optional outer perimeter 3D walls split into tight border strips (top, left, right, bottom)
+        //    to keep 100% full `roomLayerScale` pixel density without uploading empty center pixels.
+        const topPerimeterStrips: BakedPerimeterStrip[] = [];
         let bottomPerimeterTexture: Texture | null = null;
         if (room.hasPerimeterWalls) {
             const doorGapH = 220;
             const doorGapV = 200;
             const topSideW = (worldW - doorGapH) / 2;
             const leftSideH = (worldH - doorGapV) / 2;
+            const topStripH = Math.min(worldH, 40);
+            const leftStripW = Math.min(worldW, 40);
+            const rightStripW = Math.min(worldW, 48);
+            const rightStripX = Math.max(0, worldW - rightStripW);
 
-            const topBuf = createSupersampledCanvas(worldW, worldH, roomLayerScale);
+            const topBuf = createSupersampledCanvas(worldW, topStripH, roomLayerScale);
             if (topBuf) {
                 const { ctx } = topBuf;
                 drawExtrudedBlock(
@@ -234,6 +282,16 @@ export class PixiTextureCache {
                     'classic_blue',
                     room.wallBevelColor,
                 );
+                topPerimeterStrips.push({
+                    x: 0,
+                    y: 0,
+                    texture: createCanvasTexture(topBuf.canvas, roomLayerScale, false),
+                });
+            }
+
+            const leftBuf = createSupersampledCanvas(leftStripW, worldH, roomLayerScale);
+            if (leftBuf) {
+                const { ctx } = leftBuf;
                 drawExtrudedBlock(
                     ctx,
                     0,
@@ -262,6 +320,18 @@ export class PixiTextureCache {
                     'pyramid_pillar',
                     room.wallBevelColor,
                 );
+                topPerimeterStrips.push({
+                    x: 0,
+                    y: 0,
+                    texture: createCanvasTexture(leftBuf.canvas, roomLayerScale, false),
+                });
+            }
+
+            const rightBuf = createSupersampledCanvas(rightStripW, worldH, roomLayerScale);
+            if (rightBuf) {
+                const { ctx } = rightBuf;
+                ctx.save();
+                ctx.translate(-rightStripX, 0);
                 drawExtrudedBlock(
                     ctx,
                     worldW - 24,
@@ -290,7 +360,12 @@ export class PixiTextureCache {
                     'pyramid_pillar',
                     room.wallBevelColor,
                 );
-                topPerimeterTexture = createCanvasTexture(topBuf.canvas, roomLayerScale, false);
+                ctx.restore();
+                topPerimeterStrips.push({
+                    x: rightStripX,
+                    y: 0,
+                    texture: createCanvasTexture(rightBuf.canvas, roomLayerScale, false),
+                });
             }
 
             const bottomBuf = createSupersampledCanvas(worldW, 96, roomLayerScale);
@@ -384,7 +459,7 @@ export class PixiTextureCache {
             roomKey,
             bakeScale: this.bakeScale,
             shadowTexture,
-            topPerimeterTexture,
+            topPerimeterStrips,
             bottomPerimeterTexture,
             obstacles,
         };

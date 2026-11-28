@@ -83,7 +83,8 @@ class PixiViewportRig {
     private floorSprite = new Sprite();
     private shellCasingGraphics = new Graphics();
     private roomShadowSprite = new Sprite();
-    private topPerimeterSprite = new Sprite();
+    private topPerimeterContainer = new Container();
+    private topPerimeterSprites: Sprite[] = [];
     private depthContainer = new Container();
     private debugOverlay = new PixiWorldDebugOverlay();
     private meshBatcher = new BBModelMeshBatcher();
@@ -108,7 +109,7 @@ class PixiViewportRig {
             this.debugOverlay.floorLayer,
             this.shellCasingGraphics,
             this.roomShadowSprite,
-            this.topPerimeterSprite,
+            this.topPerimeterContainer,
             this.depthContainer,
             this.debugOverlay.topLayer,
         );
@@ -449,15 +450,26 @@ class PixiViewportRig {
         if (roomAssets) {
             this.roomShadowSprite.texture = roomAssets.shadowTexture;
             this.roomShadowSprite.visible = true;
-            if (roomAssets.topPerimeterTexture) {
-                this.topPerimeterSprite.texture = roomAssets.topPerimeterTexture;
-                this.topPerimeterSprite.visible = true;
-            } else {
-                this.topPerimeterSprite.visible = false;
+            const strips = roomAssets.topPerimeterStrips;
+            for (let i = 0; i < strips.length; i++) {
+                let sp = this.topPerimeterSprites[i];
+                if (!sp) {
+                    sp = new Sprite(strips[i].texture);
+                    this.topPerimeterSprites.push(sp);
+                    this.topPerimeterContainer.addChild(sp);
+                } else {
+                    sp.texture = strips[i].texture;
+                }
+                sp.position.set(strips[i].x, strips[i].y);
+                sp.visible = true;
             }
+            for (let i = strips.length; i < this.topPerimeterSprites.length; i++) {
+                this.topPerimeterSprites[i].visible = false;
+            }
+            this.topPerimeterContainer.visible = strips.length > 0;
         } else {
             this.roomShadowSprite.visible = false;
-            this.topPerimeterSprite.visible = false;
+            this.topPerimeterContainer.visible = false;
         }
 
         // Reset depth-sorted display pools
@@ -1258,7 +1270,11 @@ class PixiViewportRig {
         this.floorSprite.destroy();
         this.shellCasingGraphics.destroy();
         this.roomShadowSprite.destroy();
-        this.topPerimeterSprite.destroy();
+        for (const sp of this.topPerimeterSprites) {
+            sp.destroy();
+        }
+        this.topPerimeterSprites = [];
+        this.topPerimeterContainer.destroy({ children: false });
         this.clipMask.destroy();
         this.depthContainer.destroy({ children: false });
         this.worldContainer.destroy({ children: false });
@@ -1326,6 +1342,37 @@ export class PixiBattleRenderer {
         this.activeResolution = nextRes.resolution;
         this.renderer.resize(CANVAS_WIDTH, CANVAS_HEIGHT, nextRes.resolution);
         this.textures.setBakeScale(nextRes.bakeScale);
+    }
+
+    isDestroyed(): boolean {
+        return this.destroyed;
+    }
+
+    hasWarmRoom(room: RoomSpec, worldW: number, worldH: number, targetBakeScale: number): boolean {
+        if (this.destroyed) return false;
+        return (
+            this.textures.hasRoomAssets(room, worldW, worldH, targetBakeScale) &&
+            this.floorLayer.hasBaseForRoom(room, worldW, worldH, targetBakeScale)
+        );
+    }
+
+    /**
+     * Pre-bakes and uploads the room's full-resolution floor RenderTexture, obstacle shadows,
+     * perimeter strips, individual obstacles, and shared tactical sprites into GPU VRAM.
+     */
+    warmUpRoom(
+        room: RoomSpec,
+        worldW: number,
+        worldH: number,
+        bounds: RoomBounds,
+        resolution: ComputedRenderResolution,
+    ): void {
+        if (this.destroyed) return;
+        this.setResolution(resolution);
+        this.floorLayer.initRoom(room, worldW, worldH, bounds, this.textures.getBakeScale());
+        this.floorLayer.flush(this.renderer, this.textures);
+        this.textures.getOrBuildRoomAssets(room, worldW, worldH);
+        this.textures.warmUpCommonSprites();
     }
 
     initRoomFloor(room: RoomSpec, worldW: number, worldH: number, bounds: RoomBounds): void {

@@ -1,6 +1,7 @@
 import type { Dispatch, FC, RefObject, SetStateAction } from 'react';
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from '@/data/gameCatalog';
 import type { BattleEngineState, HudState, LoadingAssetsInfo } from '@/engine/battleTypes';
+import * as m from '@/paraglide/messages';
 import type { Difficulty, GameMode, GameState, WeaponId } from '@/types/game';
 import { ArmoryModal } from '../ArmoryModal';
 import { BattleGameOverModal } from './BattleGameOverModal';
@@ -10,6 +11,7 @@ import { BattlePauseModal } from './BattlePauseModal';
 import { BattleTopHud } from './BattleTopHud';
 
 type LoadingPhase = 'LOADING' | 'FADING_OUT' | 'READY';
+export type ViewportVeilPhase = 'WARMING' | 'FADING_OUT' | 'READY';
 
 interface BattlePresentationProps {
     gameMode: GameMode;
@@ -18,6 +20,7 @@ interface BattlePresentationProps {
     hud: HudState;
     useMouseAim: boolean;
     loadingPhase: LoadingPhase;
+    viewportVeilPhase: ViewportVeilPhase;
     loadingProgress: number;
     loadingAssetsInfo: LoadingAssetsInfo;
     roomName: string;
@@ -35,6 +38,7 @@ interface BattlePresentationProps {
     rightMinimapCanvasRef: RefObject<HTMLCanvasElement | null>;
     engineRef: RefObject<BattleEngineState>;
     loadingPhaseRef: RefObject<LoadingPhase>;
+    viewportVeilPhaseRef: RefObject<ViewportVeilPhase>;
     isFullscreen: boolean;
     onToggleMouseAim: () => void;
     onToggleFullscreen: () => void;
@@ -59,6 +63,7 @@ export const BattlePresentation: FC<BattlePresentationProps> = ({
     hud,
     useMouseAim,
     loadingPhase,
+    viewportVeilPhase,
     loadingProgress,
     loadingAssetsInfo,
     roomName,
@@ -76,6 +81,7 @@ export const BattlePresentation: FC<BattlePresentationProps> = ({
     rightMinimapCanvasRef,
     engineRef,
     loadingPhaseRef,
+    viewportVeilPhaseRef,
     isFullscreen,
     onToggleMouseAim,
     onToggleFullscreen,
@@ -146,7 +152,13 @@ export const BattlePresentation: FC<BattlePresentationProps> = ({
                             engineRef.current.mouse.y = ((event.clientY - rect.top) / rect.height) * CANVAS_HEIGHT;
                         }}
                         onMouseDown={(event) => {
-                            if (loadingPhaseRef.current !== 'READY' || event.button !== 0) return;
+                            if (
+                                loadingPhaseRef.current !== 'READY' ||
+                                viewportVeilPhaseRef.current === 'WARMING' ||
+                                event.button !== 0
+                            ) {
+                                return;
+                            }
                             engineRef.current.mouse.down = true;
                             engineRef.current.justPressedKeys.add('mouse_left');
                             engineRef.current.justPressedKeys.add(' ');
@@ -159,6 +171,28 @@ export const BattlePresentation: FC<BattlePresentationProps> = ({
                         }}
                         className="w-full h-full flex items-center justify-center select-none"
                     />
+
+                    {loadingPhase === 'READY' && viewportVeilPhase !== 'READY' && (
+                        <div
+                            className={`absolute inset-0 z-20 flex flex-col items-center justify-center bg-stone-950/95 backdrop-blur-xs transition-opacity duration-200 ease-out ${
+                                viewportVeilPhase === 'FADING_OUT' ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                            }`}>
+                            <div className="flex items-center gap-3 px-4 py-3 rounded-xl border border-stone-700/90 bg-stone-900/95 shadow-2xl">
+                                <div className="w-8 h-8 rounded-md bg-red-600 border-b-2 border-red-800 p-1 grid grid-cols-2 gap-0.5 shrink-0 animate-pulse">
+                                    <span className="rounded-full bg-red-400/90 border border-red-300/60" />
+                                    <span className="rounded-full bg-red-400/90 border border-red-300/60" />
+                                    <span className="rounded-full bg-red-400/90 border border-red-300/60" />
+                                    <span className="rounded-full bg-red-400/90 border border-red-300/60" />
+                                </div>
+                                <div className="flex flex-col">
+                                    <span className="text-sm font-black tracking-wide text-stone-100">{roomName}</span>
+                                    <span className="text-xs font-medium text-stone-400">
+                                        {m.loading_gpu_preparing()}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    )}
 
                     <BattleLoadingOverlay
                         loadingPhase={loadingPhase}
