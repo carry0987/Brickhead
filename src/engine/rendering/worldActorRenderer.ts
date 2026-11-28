@@ -26,7 +26,6 @@ export function enqueueWorldActors(
         const fadeAlpha = age > c.durationMs - 250 ? clamp((c.durationMs - age) / 250, 0, 1) : 1;
         renderQueue.push({
             sortY: c.y - 4,
-            xRange: [c.x - 28, c.x + 28],
             draw: () => {
                 drawBoxheadEnemy3D(ctx, c.x, c.y, c.angle, 0, c.kind, false, fallProgress, 0, fadeAlpha);
             },
@@ -51,7 +50,6 @@ export function enqueueWorldActors(
         const isCelebrating = st.gameOverPendingAt !== null && st.players.every((p) => p.isDowned);
         renderQueue.push({
             sortY: en.y,
-            xRange: [en.x - en.radius - 20, en.x + en.radius + 20],
             draw: () => {
                 drawBoxheadEnemy3D(
                     ctx,
@@ -104,7 +102,6 @@ export function enqueueWorldActors(
         const weaponReloadProgress = p.lastShotTime > 0 ? clamp((now - p.lastShotTime) / reloadCycleMs, 0, 1) : 1;
         renderQueue.push({
             sortY: p.y,
-            xRange: [p.x - p.radius - 20, p.x + p.radius + 20],
             draw: () => {
                 drawBoxheadHuman3D(
                     ctx,
