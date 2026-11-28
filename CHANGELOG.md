@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.3](https://github.com/carry0987/Brickhead/compare/v1.4.2...v1.4.3) (2026-11-28)
+
+
+### Bug Fixes
+
+* **engine:** harden spatial grid, flow-field lookup, and equipment baking ([fe1b1e8](https://github.com/carry0987/Brickhead/commit/fe1b1e87fecf71288cc1e086f263a6f8c8ce19b5))
+
+
+### Performance Improvements
+
+* **engine:** optimize mine/wall rendering, flow-field grid, and enemy collision ([f4f4cd8](https://github.com/carry0987/Brickhead/commit/f4f4cd84240b8dfc86ac5517e481af479b957df4))
+
 ## [1.4.2](https://github.com/carry0987/Brickhead/compare/v1.4.1...v1.4.2) (2026-11-28)
 
 
