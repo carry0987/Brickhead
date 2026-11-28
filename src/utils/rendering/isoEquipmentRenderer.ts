@@ -1,4 +1,5 @@
 import { type BBAssetId, type BBBoneName, BBMODEL_CATALOG, sampleBBAnimationClip } from '@/data/bbmodelCatalog';
+import { computeRenderResolution, getActiveResolutionPreset } from '@/engine/rendering/renderResolution';
 import { drawFakeWallDamageSvgOnCanvas } from '../svgEffectRenderer';
 import { renderSkeletalBBModel, type SkeletalPoseMap, tryDrawCustomSprite } from './isoModelRenderer';
 
@@ -273,9 +274,14 @@ const DEFAULT_EQUIPMENT_ANGLE = -0.14;
 const EQUIPMENT_BAKE_SIZE = 96;
 const EQUIPMENT_BAKE_CENTER_X = 48;
 const EQUIPMENT_BAKE_CENTER_Y = 56;
-const EQUIPMENT_BAKE_SCALE = 2;
 
 const bakedEquipmentCache = new WeakMap<object, Map<string, HTMLCanvasElement>>();
+
+function getEquipmentBakeScale(): number {
+    const preset = getActiveResolutionPreset();
+    const viewW = typeof window !== 'undefined' ? window.innerWidth : 1080;
+    return computeRenderResolution(preset, viewW).bakeScale;
+}
 
 function getOrBakeEquipmentCanvas(
     cacheKey: string,
@@ -284,25 +290,28 @@ function getOrBakeEquipmentCanvas(
 ): HTMLCanvasElement | null {
     if (typeof document === 'undefined') return null;
 
+    const bakeScale = getEquipmentBakeScale();
+    const scaledKey = `${cacheKey}_x${bakeScale}`;
+
     let perModelCache = bakedEquipmentCache.get(cubesRef);
     if (!perModelCache) {
         perModelCache = new Map<string, HTMLCanvasElement>();
         bakedEquipmentCache.set(cubesRef, perModelCache);
     }
 
-    const existing = perModelCache.get(cacheKey);
+    const existing = perModelCache.get(scaledKey);
     if (existing) return existing;
 
     const canvas = document.createElement('canvas');
-    canvas.width = EQUIPMENT_BAKE_SIZE * EQUIPMENT_BAKE_SCALE;
-    canvas.height = EQUIPMENT_BAKE_SIZE * EQUIPMENT_BAKE_SCALE;
+    canvas.width = EQUIPMENT_BAKE_SIZE * bakeScale;
+    canvas.height = EQUIPMENT_BAKE_SIZE * bakeScale;
     const bctx = canvas.getContext('2d');
     if (!bctx) return null;
 
-    bctx.scale(EQUIPMENT_BAKE_SCALE, EQUIPMENT_BAKE_SCALE);
+    bctx.scale(bakeScale, bakeScale);
     drawModelFn(bctx, EQUIPMENT_BAKE_CENTER_X, EQUIPMENT_BAKE_CENTER_Y);
 
-    perModelCache.set(cacheKey, canvas);
+    perModelCache.set(scaledKey, canvas);
     return canvas;
 }
 

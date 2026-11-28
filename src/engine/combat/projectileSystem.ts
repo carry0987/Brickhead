@@ -1,13 +1,13 @@
 import type { RoomSpec } from '@/types/game';
 import { clamp, dist } from '@/utils/battleGeometry';
-import { spawn3DParticles, spawnWallHitSmoke, stampBloodOnFloorCanvas } from '@/utils/floorDecalRenderer';
+import { spawn3DParticles, spawnWallHitSmoke, stampBloodOnFloor } from '@/utils/floorDecalRenderer';
 import { soundFX } from '@/utils/sound';
 import type { CombatContext } from './combatContext';
 import { triggerExplosion } from './explosionSystem';
 import { applyKnockbackToEnemy, applyKnockbackToPlayer, incrementPlayerCombo } from './weaponProgression';
 
 export function updateBulletsAndGrenades(ctx: CombatContext, now: number): void {
-    const { st, floorCanvas, room, roomBounds, roomId, gameMode, friendlyFire, gameSpeedMult } = ctx;
+    const { st, room, roomBounds, roomId, gameMode, friendlyFire, gameSpeedMult } = ctx;
 
     for (let i = st.bullets.length - 1; i >= 0; i--) {
         const b = st.bullets[i];
@@ -274,7 +274,7 @@ export function updateBulletsAndGrenades(ctx: CombatContext, now: number): void 
                         p.hurtUntil = now + 240;
                         const ang = Math.atan2(b.vy, b.vx);
                         applyKnockbackToPlayer(p, ang, b.knockback);
-                        stampBloodOnFloorCanvas(floorCanvas, p.x, p.y, ang, 0.85);
+                        stampBloodOnFloor(p.x, p.y, ang, 0.85);
                         spawn3DParticles(st, p.x, p.y, 14, ang, 'BLOOD', 3);
                         if (p.hp <= 0) {
                             p.isDowned = true;
@@ -331,7 +331,7 @@ export function updateBulletsAndGrenades(ctx: CombatContext, now: number): void 
                     en.hurtUntil = now + 220;
                     const ang = Math.atan2(b.vy, b.vx);
                     applyKnockbackToEnemy(en, ang, b.knockback);
-                    stampBloodOnFloorCanvas(floorCanvas, en.x, en.y, ang, 0.85);
+                    stampBloodOnFloor(en.x, en.y, ang, 0.85);
                     spawn3DParticles(st, en.x, en.y, 15, ang, 'BLOOD', 3);
                 }
                 break;

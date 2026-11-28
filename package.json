@@ -33,6 +33,7 @@
     "@base-ui/react": "^1.9.0",
     "@inlang/paraglide-js": "^3.2.2",
     "lucide-react": "^1.83.0",
+    "pixi.js": "^8.23.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

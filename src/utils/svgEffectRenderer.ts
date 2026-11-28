@@ -1,5 +1,5 @@
 import { type BBAssetId, BBMODEL_CATALOG } from '@/data/bbmodelCatalog';
-import type { ActiveSvgEffect, SvgEffectId, WeaponId } from '@/types/game';
+import type { SvgEffectId, WeaponId } from '@/types/game';
 import { assetUrl } from './assetUrl';
 import { clamp } from './battleGeometry';
 
@@ -362,6 +362,13 @@ export function weaponIdToSvgEffectId(weaponId: WeaponId | string): SvgEffectId 
     }
 }
 
+export function getSvgEffectFrameImage(effectId: SvgEffectId, frameIdx: number): HTMLImageElement | null {
+    preloadAllSvgEffects();
+    const imgList = effectFrameImages.get(effectId);
+    const img = imgList?.[frameIdx];
+    return img?.complete && img.naturalWidth > 0 ? img : null;
+}
+
 export function getSvgEffectFrameDataUrl(effectId: SvgEffectId, frameIdx: number): string {
     preloadAllSvgEffects();
     const list = effectFrameDataUrls.get(effectId);
@@ -412,166 +419,8 @@ export function getPlayerWeaponMuzzleWorldPos(
 }
 
 /**
- * Renders either:
- * - Ground hemisphere explosion (`DefineSprite_568_Effect.Explosion`, `isMidAir = false`)
- * - Airborne spherical explosion (`DefineSprite_573_Effect.Explosion_MidAir`, `isMidAir = true`)
- * driven by `/public/assets/effects/index.json`.
- */
-export function drawBoxheadExplosionDome(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    maxRadius: number,
-    progress: number,
-    isMidAir = false,
-    z = 0,
-): void {
-    preloadAllSvgEffects();
-
-    const effectId: SvgEffectId = isMidAir ? 'explosion_midair' : 'explosion';
-    const meta = SVG_EFFECT_CATALOG[effectId] || SVG_EFFECT_CATALOG.explosion;
-    const frames = meta.frames;
-    const clampedP = clamp(progress, 0, 0.9999);
-
-    const frameIdx = frames.length > 0 ? Math.min(frames.length - 1, Math.floor(clampedP * frames.length)) : 0;
-    const spec = frames[frameIdx];
-    const stopOpacity = spec?.stopOpacity ?? Math.max(0, 1 - clampedP);
-    if (stopOpacity <= 0.001) return;
-
-    const baseRadius = meta.baseRadius ?? DEFAULT_BASE_EXPLOSION_RADIUS;
-    const radiusScale = maxRadius / baseRadius;
-    const drawable = getFrameDrawable(effectId, frameIdx);
-    const screenY = y - z * ISO_Z_SCALE;
-
-    ctx.save();
-    ctx.translate(x, screenY);
-    ctx.scale(radiusScale, radiusScale);
-
-    if (drawable) {
-        ctx.drawImage(drawable, -meta.originX, -meta.originY, meta.width, meta.height);
-        ctx.restore();
-        return;
-    }
-
-    // Vector fallback while JSON / SVG image is loading
-    const scaleX = spec?.scaleX ?? 0.26 + clampedP * 0.86;
-    const bottomScaleY = spec?.bottomScaleY ?? (isMidAir ? -scaleX : -scaleX * 0.5);
-    const topScaleY = spec?.topScaleY ?? scaleX;
-
-    const drawHalfDome = (sx: number, sy: number) => {
-        ctx.save();
-        ctx.transform(sx, 0, 0, sy, 0, 0);
-
-        const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, baseRadius);
-        grad.addColorStop(0, `rgba(255, 255, 255, ${stopOpacity})`);
-        grad.addColorStop(0.7254901960784313, `rgba(255, 255, 255, ${stopOpacity})`);
-        grad.addColorStop(0.8705882352941177, `rgba(255, 255, 0, ${stopOpacity})`);
-        grad.addColorStop(1.0, 'rgba(255, 0, 0, 0)');
-
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(67.85, -67.9);
-        ctx.quadraticCurveTo(96.0, -39.75, 96.0, 0.0);
-        ctx.lineTo(-96.0, 0.0);
-        ctx.quadraticCurveTo(-96.0, -39.75, -67.9, -67.9);
-        ctx.quadraticCurveTo(-39.75, -96.0, 0.0, -96.0);
-        ctx.quadraticCurveTo(39.75, -96.0, 67.85, -67.9);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-    };
-
-    drawHalfDome(scaleX, bottomScaleY);
-    drawHalfDome(topScaleY, topScaleY);
-
-    ctx.restore();
-}
-
-/**
- * Stamps the authentic Boxhead 2Play ScorchMark SVG onto the persistent floor canvas:
- * - `scorch_mark_ground` (`DefineSprite_613_Effect.ScorchMark`, 91.2x91.2, high-contrast 20%/35% soot starburst) for ground explosions (`!isMidAir`)
- * - `scorch_mark_faint` (`DefineSprite_614_Effect.ScorchMark`, 121.3x121.3, 1.331x wide 5.1%/9% faint soot halo) for mid-air explosions (`isMidAir`) AND as a soft outer soot ring on ground explosions
- */
-export function drawScorchMarkSvgOnCanvas(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    radius: number,
-    isMidAir = false,
-): void {
-    preloadAllSvgEffects();
-
-    const groundDrawable = getFrameDrawable('scorch_mark_ground', 0);
-    const faintDrawable = getFrameDrawable('scorch_mark_faint', 0);
-    const groundMeta = SVG_EFFECT_CATALOG.scorch_mark_ground;
-    const faintMeta = SVG_EFFECT_CATALOG.scorch_mark_faint;
-
-    const rotAngle = Math.random() * Math.PI * 2;
-
-    if (isMidAir) {
-        if (faintDrawable) {
-            const scale = (radius * 0.92) / (faintMeta.baseRadius || 60.65);
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.scale(1, Y_PERSP);
-            ctx.rotate(rotAngle);
-            ctx.scale(scale, scale);
-            ctx.drawImage(faintDrawable, -faintMeta.originX, -faintMeta.originY, faintMeta.width, faintMeta.height);
-            ctx.restore();
-            return;
-        }
-    } else {
-        let drewAny = false;
-        // 1. Stamp wide faint outer soot halo (DefineSprite_614)
-        if (faintDrawable) {
-            const faintScale = (radius * 0.85) / (faintMeta.baseRadius || 60.65);
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.scale(1, Y_PERSP);
-            ctx.rotate(rotAngle);
-            ctx.scale(faintScale, faintScale);
-            ctx.drawImage(faintDrawable, -faintMeta.originX, -faintMeta.originY, faintMeta.width, faintMeta.height);
-            ctx.restore();
-            drewAny = true;
-        }
-        // 2. Stamp dark crisp core scorch starburst (DefineSprite_613)
-        if (groundDrawable) {
-            const groundScale = (radius * 0.76) / (groundMeta.baseRadius || 45.6);
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.scale(1, Y_PERSP);
-            ctx.rotate(rotAngle);
-            ctx.scale(groundScale, groundScale);
-            ctx.drawImage(
-                groundDrawable,
-                -groundMeta.originX,
-                -groundMeta.originY,
-                groundMeta.width,
-                groundMeta.height,
-            );
-            ctx.restore();
-            drewAny = true;
-        }
-        if (drewAny) return;
-    }
-
-    // Fallback radial gradient if SVG images haven't finished loading yet
-    ctx.save();
-    const r = radius * 0.55;
-    const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
-    grad.addColorStop(0, isMidAir ? 'rgba(24, 24, 27, 0.28)' : 'rgba(24, 24, 27, 0.68)');
-    grad.addColorStop(0.55, isMidAir ? 'rgba(41, 37, 36, 0.14)' : 'rgba(41, 37, 36, 0.38)');
-    grad.addColorStop(1, 'rgba(41, 37, 36, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.ellipse(x, y, r, r * 0.78, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-}
-
-/**
  * Renders a frame from the 6-frame `DefineSprite_580_Effect.RocketSmoke` (`rocket_smoke_1..6.svg`)
- * for rocket exhaust trails, rocket launcher backblast, and bullet wall-impact smoke clouds.
+ * for rocket launcher backblast in preview renders.
  */
 export function drawRocketSmokeFrameOnCanvas(
     ctx: CanvasRenderingContext2D,
@@ -608,40 +457,6 @@ export function drawRocketSmokeFrameOnCanvas(
     ctx.translate(x, y);
     ctx.scale(scale, scale);
     ctx.drawImage(drawable, -meta.originX - localDriftX, -meta.originY - localDriftY, meta.width, meta.height);
-    ctx.restore();
-    return true;
-}
-
-/**
- * Renders a frame from the 15-frame `DefineSprite_626` Fake Wall collapse dust/smoke cloud
- * (`fake_wall_smoke_1..15.svg`, 128x128, origin at `(64.0, 100.25)`) when a Fake Wall (`wall`) is destroyed.
- */
-export function drawFakeWallSmokeFrameOnCanvas(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    progress: number,
-    scale = 0.8,
-): boolean {
-    preloadAllSvgEffects();
-
-    const meta = SVG_EFFECT_CATALOG.fake_wall_smoke;
-    const cachedFrames = effectFrameImages.get('fake_wall_smoke');
-    if (!meta || !cachedFrames || cachedFrames.length === 0) return false;
-
-    const clampedP = clamp(progress, 0, 0.9999);
-    const frameIdx = Math.min(cachedFrames.length - 1, Math.floor(clampedP * cachedFrames.length));
-    const drawable = getFrameDrawable('fake_wall_smoke', frameIdx);
-    if (!drawable) {
-        return false;
-    }
-
-    ctx.save();
-    ctx.translate(x, y);
-    if (scale !== 1.0) {
-        ctx.scale(scale, scale);
-    }
-    ctx.drawImage(drawable, -meta.originX, -meta.originY, meta.width, meta.height);
     ctx.restore();
     return true;
 }
@@ -687,19 +502,6 @@ export function drawFakeWallDamageSvgOnCanvas(
     ctx.drawImage(drawable, -meta.originX, -meta.originY, meta.width, meta.height);
     ctx.restore();
     return true;
-}
-
-/**
- * Checks whether the pre-baked Fake Wall damage overlay frame for a given `damageRatio` is ready.
- */
-export function isFakeWallDamageFrameReady(damageRatio: number): boolean {
-    const hpRatio = clamp(damageRatio, 0, 1);
-    if (hpRatio >= 0.995) return true;
-    preloadAllSvgEffects();
-    const cachedFrames = effectFrameImages.get('fake_wall_damage');
-    if (!cachedFrames || cachedFrames.length < 2) return false;
-    const frameIdx = Math.min(cachedFrames.length - 1, 1 + Math.floor((1 - hpRatio) * (cachedFrames.length - 1)));
-    return Boolean(getFrameDrawable('fake_wall_damage', frameIdx));
 }
 
 /**
@@ -937,104 +739,32 @@ export function drawAnimatedWeaponMuzzleSVG(
         ctx.arc(muzzleX, muzzleY, rFront, 0, Math.PI * 2);
         ctx.fill();
     } else if (weaponId === 'railgun') {
-        ctx.globalAlpha = fadeOut;
+        ctx.globalAlpha = 0.28 * fadeOut;
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.arc(flashX, flashY, 10 + p * 9, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.92 * fadeOut;
         ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 3.0 * (1 - p * 0.45);
+        ctx.lineWidth = 2.8 * (1 - p * 0.45);
         ctx.beginPath();
         ctx.arc(flashX, flashY, 10 + p * 9, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 2.0 * (1 - p * 0.45);
+        ctx.globalAlpha = 0.9 * fadeOut;
+        ctx.strokeStyle = '#fecdd3';
+        ctx.lineWidth = 1.8 * (1 - p * 0.45);
         ctx.beginPath();
-        ctx.arc(flashX, flashY, 6 + p * 6, 0, Math.PI * 2);
+        ctx.arc(flashX, flashY, 5.5 + p * 5.5, 0, Math.PI * 2);
         ctx.stroke();
 
+        ctx.globalAlpha = fadeOut;
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(flashX, flashY, 5.5 * (1 - p * 0.5), 0, Math.PI * 2);
+        ctx.arc(flashX, flashY, 5.2 * (1 - p * 0.45), 0, Math.PI * 2);
         ctx.fill();
     }
 
     ctx.restore();
-}
-
-/**
- * Renders any unified SVG effect frame (`explosion`, `explosion_midair`, or `muzzle_*`)
- * onto a 2D Canvas at coordinates `(x, y)` with normalized `progress` in `[0, 1)`.
- */
-export function drawSvgEffectFrameOnCanvas(
-    ctx: CanvasRenderingContext2D,
-    effectId: SvgEffectId,
-    x: number,
-    y: number,
-    progress: number,
-    options?: {
-        angle?: number;
-        scale?: number;
-        radius?: number;
-    },
-): void {
-    preloadAllSvgEffects();
-
-    if (effectId === 'explosion' || effectId === 'explosion_dome' || effectId === 'explosion_midair') {
-        const isMidAir = effectId === 'explosion_midair';
-        const baseRadius = SVG_EFFECT_CATALOG.explosion.baseRadius ?? DEFAULT_BASE_EXPLOSION_RADIUS;
-        const maxRadius = options?.radius ?? (options?.scale ?? 1) * baseRadius;
-        drawBoxheadExplosionDome(ctx, x, y, maxRadius, progress, isMidAir, 0);
-        return;
-    }
-
-    const meta = SVG_EFFECT_CATALOG[effectId];
-    if (!meta) return;
-
-    const cachedFrames = effectFrameImages.get(effectId);
-    const angle = options?.angle ?? 0;
-    const scale = options?.scale ?? 1.0;
-
-    if (cachedFrames && cachedFrames.length > 0) {
-        const clampedP = clamp(progress, 0, 0.9999);
-        const frameIdx = Math.min(cachedFrames.length - 1, Math.floor(clampedP * cachedFrames.length));
-        const drawable = getFrameDrawable(effectId, frameIdx);
-        if (drawable) {
-            ctx.save();
-            ctx.translate(x, y);
-            if (meta.rotatable && angle !== 0) {
-                ctx.rotate(angle);
-            }
-            if (scale !== 1.0) {
-                ctx.scale(scale, scale);
-            }
-            ctx.drawImage(drawable, -meta.originX, -meta.originY, meta.width, meta.height);
-            ctx.restore();
-            return;
-        }
-    }
-}
-
-/**
- * Renders all active standalone SVG effect instances in the 2.5D world viewport.
- */
-export function renderActiveSvgEffectsOnCanvas(
-    ctx: CanvasRenderingContext2D,
-    effects: ActiveSvgEffect[],
-    now: number,
-    filterCategory?: 'EXPLOSION' | 'WEAPON_MUZZLE' | 'IMPACT',
-): void {
-    for (let i = 0; i < effects.length; i++) {
-        const ef = effects[i];
-        const meta = SVG_EFFECT_CATALOG[ef.effectId];
-        if (!meta) continue;
-        if (filterCategory && meta.category !== filterCategory) continue;
-
-        const progress = (now - ef.createdAt) / ef.durationMs;
-        if (progress < 0 || progress >= 1) continue;
-
-        const drawY = ef.y - (ef.z ?? 0) * ISO_Z_SCALE;
-        drawSvgEffectFrameOnCanvas(ctx, ef.effectId, ef.x, drawY, progress, {
-            angle: ef.angle,
-            scale: ef.scale,
-            radius: ef.radius,
-        });
-    }
 }

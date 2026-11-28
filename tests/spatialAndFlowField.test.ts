@@ -237,7 +237,7 @@ describe('updateEnemiesAIAndCombat', () => {
         initRoomFlowField(st, room, 320, 320);
         updateFlowField(st, 1000);
 
-        updateEnemiesAIAndCombat(st, null, room, room.bounds, room.id, true, 1, 1000);
+        updateEnemiesAIAndCombat(st, room, room.bounds, room.id, true, 1, 1000);
 
         expect(st.enemies.map((e) => e.id)).toEqual(['alive-1', 'alive-2']);
         expect(st.corpses).toHaveLength(1);

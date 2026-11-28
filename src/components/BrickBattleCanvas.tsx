@@ -22,6 +22,8 @@ import {
 } from '@/engine/pathfinding/flowFieldPathfinding';
 import { createPlayerEntity } from '@/engine/player/createPlayerEntity';
 import { findRevivingAlly } from '@/engine/player/reviveProximity';
+import { PixiBattleRenderer } from '@/engine/rendering/pixi/pixiBattleRenderer';
+import { computeRenderResolution, type ResolutionPreset } from '@/engine/rendering/renderResolution';
 import { PLACEABLE_GRID_TUNING, PLACEABLE_SPECS } from '@/engine/tuning/placeableTuning';
 import {
     PICKUP_TUNING,
@@ -32,7 +34,6 @@ import {
 import { getWaveSpawnIntervalMs, WAVE_TUNING } from '@/engine/tuning/waveTuning';
 import { WEAPON_PERK_TUNING } from '@/engine/tuning/weaponPerkTuning';
 import { buildWaveEnemyQueue } from '@/engine/waves/buildWaveEnemyQueue';
-import { renderBattleCanvasFrame } from '@/engine/worldViewportRenderer';
 import { getCharacterDisplay, getComboMilestoneDisplay, getRoomDisplay, getWeaponDisplay } from '@/i18n/catalogI18n';
 import * as m from '@/paraglide/messages';
 import type {
@@ -48,7 +49,7 @@ import type {
     WeaponId,
 } from '@/types/game';
 import { circleRectCollide, clamp, dist, snapAngleTo8Dir } from '@/utils/battleGeometry';
-import { addBannerToEngine, initFloorBitmapOnCanvas, stampParticleOnFloorCanvas } from '@/utils/floorDecalRenderer';
+import { addBannerToEngine, setFloorDecalSink, stampParticleOnFloor } from '@/utils/floorDecalRenderer';
 import { renderBattleMinimaps } from '@/utils/minimapRenderer';
 import { soundFX } from '@/utils/sound';
 import { statsStorage, weaponStateStorage } from '@/utils/statsStorage';
@@ -65,6 +66,7 @@ interface BrickBattleCanvasProps {
     p1CharId: CharacterId;
     p2CharId: CharacterId;
     roomId: RoomId;
+    resolutionPreset?: ResolutionPreset;
     minimapEnabled?: boolean;
     isMapViewerOpen?: boolean;
     isComboModalOpen: boolean;
@@ -85,6 +87,7 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
     p1CharId,
     p2CharId,
     roomId,
+    resolutionPreset = 'auto',
     minimapEnabled = true,
     isMapViewerOpen = false,
     isComboModalOpen,
@@ -96,14 +99,17 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
 }) => {
     const { notify } = useGameToast();
     const battleWorkspaceRef = useRef<HTMLDivElement | null>(null);
+    const viewportHostRef = useRef<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const pixiRendererRef = useRef<PixiBattleRenderer | null>(null);
     const leftMinimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const rightMinimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
-    // Offscreen Persistent World Floor Bitmap (Flash BitmapData technique for zero-cost blood/scorch decals!)
-    const floorBufferRef = useRef<HTMLCanvasElement | null>(null);
     const gamepadInputRef = useRef(new GamepadInputManager());
     const gamepadAimRef = useRef(false);
     const lastMousePositionRef = useRef({ x: CANVAS_WIDTH / 2, y: CANVAS_HEIGHT / 2 });
+    // Locked to the lobby-selected resolution preset for the duration of the match
+    const resolutionPresetRef = useRef<ResolutionPreset>(resolutionPreset);
+    resolutionPresetRef.current = resolutionPreset;
 
     const [useMouseAim, setUseMouseAim] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -268,13 +274,104 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
 
     const initFloorBitmap = useCallback(
         (targetRoom: typeof room = room) => {
-            if (!floorBufferRef.current) {
-                floorBufferRef.current = document.createElement('canvas');
-            }
-            initFloorBitmapOnCanvas(floorBufferRef.current, targetRoom, worldW, worldH, roomBounds);
+            const actW = targetRoom.worldWidth || worldW;
+            const actH = targetRoom.worldHeight || worldH;
+            const actBounds = targetRoom.bounds || roomBounds;
+            pixiRendererRef.current?.initRoomFloor(targetRoom, actW, actH, actBounds);
         },
         [room, roomBounds, worldH, worldW],
     );
+
+    const latestRoomInfoRef = useRef({ room, worldW, worldH, roomBounds });
+    latestRoomInfoRef.current = { room, worldW, worldH, roomBounds };
+
+    const syncPixiResolution = useCallback((preset: ResolutionPreset) => {
+        const host = viewportHostRef.current;
+        const cssWidth = host?.getBoundingClientRect().width || CANVAS_WIDTH;
+        const computed = computeRenderResolution(preset, cssWidth);
+        pixiRendererRef.current?.setResolution(computed);
+    }, []);
+
+    // Initialize PixiJS v8 (WebGPU preferred, WebGL2 automatic fallback) on mount.
+    useEffect(() => {
+        const host = viewportHostRef.current;
+        if (!host) return;
+
+        let cancelled = false;
+        let mountedCanvas: HTMLCanvasElement | null = null;
+        let createdPixi: PixiBattleRenderer | null = null;
+
+        const bootRenderer = async () => {
+            const hostWidth = host.getBoundingClientRect().width || CANVAS_WIDTH;
+            const initialRes = computeRenderResolution(resolutionPresetRef.current, hostWidth);
+
+            const gpuCanvas = document.createElement('canvas');
+            gpuCanvas.width = CANVAS_WIDTH;
+            gpuCanvas.height = CANVAS_HEIGHT;
+            gpuCanvas.className = 'w-full h-auto max-h-[calc(100dvh-11rem)] object-contain select-none block';
+
+            try {
+                const pixi = await PixiBattleRenderer.create(gpuCanvas, initialRes);
+                if (cancelled) {
+                    pixi.destroy();
+                    return;
+                }
+                createdPixi = pixi;
+                mountedCanvas = gpuCanvas;
+                host.replaceChildren(gpuCanvas);
+                canvasRef.current = gpuCanvas;
+                pixiRendererRef.current = pixi;
+
+                const { room: curRoom, worldW: curW, worldH: curH, roomBounds: curBounds } = latestRoomInfoRef.current;
+                pixi.initRoomFloor(curRoom, curW, curH, curBounds);
+                setFloorDecalSink((event) => {
+                    pixi.enqueueFloorDecal(event);
+                });
+            } catch (err) {
+                if (!cancelled) {
+                    console.error('[PixiBattleRenderer] Failed to initialize WebGPU/WebGL2 renderer:', err);
+                }
+            }
+        };
+
+        void bootRenderer();
+
+        const resizeObserver =
+            typeof ResizeObserver !== 'undefined'
+                ? new ResizeObserver(() => {
+                      if (resolutionPresetRef.current === 'auto') {
+                          syncPixiResolution('auto');
+                      }
+                  })
+                : null;
+        resizeObserver?.observe(host);
+
+        const handleDprChange = () => {
+            if (resolutionPresetRef.current === 'auto') {
+                syncPixiResolution('auto');
+            }
+        };
+        window.addEventListener('resize', handleDprChange);
+
+        return () => {
+            cancelled = true;
+            resizeObserver?.disconnect();
+            window.removeEventListener('resize', handleDprChange);
+            setFloorDecalSink(null);
+            if (createdPixi) {
+                createdPixi.destroy();
+                if (pixiRendererRef.current === createdPixi) {
+                    pixiRendererRef.current = null;
+                }
+            }
+            if (mountedCanvas && mountedCanvas.parentElement === host) {
+                host.removeChild(mountedCanvas);
+            }
+            if (canvasRef.current === mountedCanvas) {
+                canvasRef.current = null;
+            }
+        };
+    }, [syncPixiResolution]);
 
     const createPlayer = useCallback(
         (
@@ -792,7 +889,6 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
 
             const combatCtx: CombatContext = {
                 st,
-                floorCanvas: floorBufferRef.current,
                 room,
                 roomBounds,
                 roomId,
@@ -890,7 +986,7 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
                         pt.z = 0;
                         pt.bounces += 1;
                         if (pt.bounces >= 2 || pt.kind === 'BLOOD') {
-                            stampParticleOnFloorCanvas(st, floorBufferRef.current, pt, now);
+                            stampParticleOnFloor(st, pt, now);
                             st.particles3D.splice(i, 1);
                         } else {
                             pt.vz = Math.abs(pt.vz) * 0.45;
@@ -1218,16 +1314,7 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
 
                 updatePlacedObjects(combatCtx, now);
                 updateBulletsAndGrenades(combatCtx, now);
-                updateEnemiesAIAndCombat(
-                    st,
-                    floorBufferRef.current,
-                    room,
-                    roomBounds,
-                    roomId,
-                    objectCollision,
-                    gameSpeedMult,
-                    now,
-                );
+                updateEnemiesAIAndCombat(st, room, roomBounds, roomId, objectCollision, gameSpeedMult, now);
 
                 // Update Red Boxes (NEVER expire on a timer! Only removed when picked up by a player!)
                 for (let i = st.redBoxes.length - 1; i >= 0; i--) {
@@ -1390,42 +1477,38 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
             st.banners = st.banners.filter((bn) => now - bn.createdAt < bn.durationMs);
             st.screenShake *= 0.84;
 
-            // Render 2.5D World Canvas & Side Minimaps
-            const canvas = canvasRef.current;
-            if (canvas) {
-                const ctx = canvas.getContext('2d');
-                if (ctx) {
-                    renderBattleCanvasFrame({
-                        ctx,
-                        st,
-                        floorCanvas: floorBufferRef.current,
-                        room,
-                        worldW,
-                        worldH,
-                        activeCameraZoom,
-                        gameMode,
-                        isSplitSwapped,
-                        deathmatchFragsGoal,
-                        getCharacterName: (characterId) => getCharacterDisplay(characterId).name,
-                        getWeaponName: getWeaponDisplay,
-                        now,
-                    });
+            // Render 2.5D World Canvas (PixiJS WebGPU/WebGL2) & Side Minimaps
+            const pixiRenderer = pixiRendererRef.current;
+            if (pixiRenderer) {
+                pixiRenderer.renderFrame({
+                    st,
+                    room,
+                    worldW,
+                    worldH,
+                    activeCameraZoom,
+                    gameMode,
+                    isSplitSwapped,
+                    deathmatchFragsGoal,
+                    getCharacterName: (characterId) => getCharacterDisplay(characterId).name,
+                    getWeaponName: getWeaponDisplay,
+                    now,
+                });
+            }
 
-                    if (minimapEnabled) {
-                        renderBattleMinimaps(
-                            st,
-                            room,
-                            roomBounds,
-                            worldW,
-                            worldH,
-                            activeCameraZoom,
-                            gameMode,
-                            isSplitSwapped,
-                            leftMinimapCanvasRef.current,
-                            rightMinimapCanvasRef.current,
-                        );
-                    }
-                }
+            if (minimapEnabled) {
+                renderBattleMinimaps(
+                    st,
+                    room,
+                    roomBounds,
+                    worldW,
+                    worldH,
+                    activeCameraZoom,
+                    gameMode,
+                    isSplitSwapped,
+                    leftMinimapCanvasRef.current,
+                    rightMinimapCanvasRef.current,
+                    resolutionPresetRef.current,
+                );
             }
 
             if (now - lastHudSync > 80) {
@@ -1604,6 +1687,7 @@ export const BrickBattleCanvas: FC<BrickBattleCanvasProps> = ({
             isComboModalOpen={isComboModalOpen}
             deathmatchFragsGoal={deathmatchFragsGoal}
             battleWorkspaceRef={battleWorkspaceRef}
+            viewportHostRef={viewportHostRef}
             canvasRef={canvasRef}
             leftMinimapCanvasRef={leftMinimapCanvasRef}
             rightMinimapCanvasRef={rightMinimapCanvasRef}
