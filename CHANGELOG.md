@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.4](https://github.com/carry0987/Brickhead/compare/v1.4.3...v1.4.4) (2026-11-28)
+
+
+### Bug Fixes
+
+* **rendering:** prevent vertical and diagonal railgun beam segmentation ([5e78e24](https://github.com/carry0987/Brickhead/commit/5e78e244d196e65d0852470af195268f00132ab9))
+
 ## [1.4.3](https://github.com/carry0987/Brickhead/compare/v1.4.2...v1.4.3) (2026-11-28)
 
 
